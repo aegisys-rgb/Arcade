@@ -27,7 +27,7 @@ Twelve missions, then it loops harder:
 7. **Iron Storm** - mined asteroid run; some rocks split open into gun turrets.
 8. **Critical Mass** - spiked boss with tractor drones and a black hole inside.
 9. **Armada** - escort a shielded convoy across the map. Its forward gun kills
-   anything in a cone ahead, so raiders come from the flanks and rear. The
+   anything in a cone ahead, so raiders come in waves from the rear and flanks. The
    crew's weapons and ship pass harmlessly over it. If its shield and hull
    are worn away, the mission fails.
 10. **The Space Between** - asteroid run in the dark. The ship carries a small
@@ -60,7 +60,9 @@ breaks the cage alone, and it blows free-flying drones back), and the pilot can 
 hold against it with boost. Shoot off all four spike banks and it splits open
 to reveal a black hole that hunts the ship; shoot into the hole to finish it.
 
-To jump straight to a mission, open `index.html?start=N` (e.g. `?start=6`). Any station nobody touches for a few seconds goes on AUTO
+To start at a later mission, push either stick up or down on the title screen
+before launching (it resets to mission 1 each time the game is opened). In a
+browser you can also open `index.html?start=N` (e.g. `?start=6`). Any station nobody touches for a few seconds goes on AUTO
 (weaker than a human), so it is playable with one or two people.
 
 ## Running it

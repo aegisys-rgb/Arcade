@@ -507,7 +507,7 @@
       ship.x = 380; ship.y = 760;
       const sh = Math.round(320 * (1 + 0.25 * diff()));
       M.convoy = { x: 700, y: 1100, vx: 75, vy: 0, rx: 330, ry: 190, shield: sh, shieldMax: sh, hull: 160, hullMax: 160, hitT: 9, flash: 0, gunCd: 1, beams: [], t: 0, dead: false };
-      M.endX = 9000; M.spawnT = 3;
+      M.endX = 9000; M.spawnT = 6; M.wave = 0;
     },
     update(dt) {
       const c = M.convoy;
@@ -535,27 +535,30 @@
           damageEnemy(best, 40, 'armada'); Sfx.cannon(); shake = Math.max(shake, 3);
         }
       }
-      // raiders, mostly from behind and the flanks
+      // raiders come in waves from one direction at a time (rear or a flank), with a breather between
+      const raiders = enemies.filter((e) => e.hunt === c).length;
+      if (raiders === 0) M.spawnT = Math.min(M.spawnT, 6); // cleared: next wave after a short breather
       M.spawnT -= dt;
-      const cap = Math.round((11 + 2 * diff()) * D().foes);
       if (M.spawnT <= 0) {
-        M.spawnT = 4.5 - Math.min(1.5, diff() * 0.75);
-        if (enemies.length < cap) {
-          const group = ['drone', 'drone', 'drone', 'fighter', 'fighter'];
-          if (diff() > 0) group.push('fighter');
-          const base = Math.PI + rand(-1.3, 1.3);
-          for (const type of group) {
-            const a = base + rand(-0.3, 0.3), r = rand(850, 1050);
-            const x = clamp(c.x + Math.cos(a) * r, 40, world.w - 40), y = clamp(c.y + Math.sin(a) * r, 40, world.h - 40);
-            mkEnemy(type, x, y, Math.random() < 0.8 ? { hunt: c, keepOff: 430 } : {});
-          }
+        M.wave++;
+        M.spawnT = 24; // the next wave comes when this one is beaten, or after this long at most
+        const n = M.wave, foes = D().foes;
+        const drones = Math.max(1, Math.round((1 + Math.floor(n / 2) + diff()) * foes));
+        const fighters = Math.max(n > 1 ? 1 : 0, Math.round((Math.floor((n + 1) / 3) + diff()) * foes));
+        const base = pick([Math.PI, Math.PI * 0.6, -Math.PI * 0.6]); // behind, or a rear flank
+        M.waveDir = base;
+        for (let k = 0; k < drones + fighters; k++) {
+          const a = base + rand(-0.35, 0.35), r = rand(900, 1050);
+          const x = clamp(c.x + Math.cos(a) * r, 40, world.w - 40), y = clamp(c.y + Math.sin(a) * r, 40, world.h - 40);
+          mkEnemy(k < drones ? 'drone' : 'fighter', x, y, { hunt: c, keepOff: 430, convoyShooter: true });
         }
+        toast = 'RAIDERS - WAVE ' + n; toastT = 2;
       }
       // kamikaze drones and anything that rams the bubble
       for (const e of enemies) {
         if (e.dead || e.hunt !== c) continue;
         if (inEllipse(e.x, e.y, c.x, c.y, c.rx + e.r, c.ry + e.r)) {
-          if (e.type === 'drone') { hitConvoy(24); killEnemy(e, null); }
+          if (e.type === 'drone') { hitConvoy(20); killEnemy(e, null); }
           else { const a = Math.atan2(e.y - c.y, e.x - c.x); e.vx = Math.cos(a) * 220; e.vy = Math.sin(a) * 220; }
         }
       }
@@ -563,7 +566,7 @@
     bulletHit(b) {
       const c = M.convoy;
       if (!c || c.dead) return false;
-      if (c.shield > 0 ? inEllipse(b.x, b.y, c.x, c.y, c.rx, c.ry) : inEllipse(b.x, b.y, c.x, c.y, c.rx * 0.62, c.ry * 0.5)) { hitConvoy(6); return true; }
+      if (c.shield > 0 ? inEllipse(b.x, b.y, c.x, c.y, c.rx, c.ry) : inEllipse(b.x, b.y, c.x, c.y, c.rx * 0.62, c.ry * 0.5)) { hitConvoy(5); return true; }
       return false;
     },
     objective: () => 'ESCORT THE ARMADA  ' + Math.round(100 * clamp((M.convoy.x - 700) / (M.endX - 700), 0, 1)) + '%',
@@ -1140,7 +1143,7 @@
           mkEnemy('drone', gx + rand(-150, 150), rand(300, 1500), { dormant: true });
         }
         // rock turrets: look like ordinary asteroids until the ship comes close
-        for (let i = 0; i < Math.round((16 + 4 * diff()) * D().foes); i++) mkMimic(rand(1500, 13200), rand(150, 1650));
+        for (let i = 0; i < Math.round((42 + 6 * diff()) * D().foes); i++) mkMimic(rand(1500, 13200), Math.random() < 0.75 ? rand(450, 1350) : rand(150, 1650));
         M.gate = { x: 13700, y: 900, r: 90 };
       },
       objective: () => 'REACH THE JUMP GATE',
@@ -1166,8 +1169,9 @@
   }
   // index.html?start=N begins a new game at mission N (handy for trying a particular level)
   const START_MISSION = (() => { const m = /[?&]start=(\d+)/.exec(location.search); return m ? clamp(parseInt(m[1], 10) - 1, 0, MISSIONS.length - 1) : 0; })();
+  let startPick = START_MISSION; // chosen on the title screen with stick up/down
   function newGame() {
-    G = { score: 0, mi: START_MISSION, loop: 0 };
+    G = { score: 0, mi: startPick, loop: 0 };
     startMission();
   }
   function startMission() {
@@ -1615,11 +1619,12 @@
         const sp = Math.hypot(e.vx, e.vy), mx = 200 + 15 * diff();
         if (sp > mx) { e.vx *= mx / sp; e.vy *= mx / sp; }
         e.ang = ha; e.cd -= dt;
-        if (e.cd <= 0 && hd < 640) { enemyFire(e, undefined, undefined, H); e.cd = 1.3 * D().fire / (1 + 0.2 * diff()) + rand(0, 0.6); }
+        const range = e.convoyShooter && H !== ship ? 500 : 640;
+        if (e.cd <= 0 && hd < range) { enemyFire(e, undefined, undefined, H); e.cd = 1.3 * D().fire * (e.convoyShooter && H !== ship ? 2 : 1) / (1 + 0.2 * diff()) + rand(0, 0.6); }
       } else if (e.type === 'mimic') {
         e.rot += e.spin * dt * (e.hidden ? 1 : 0.2);
         if (e.hidden) {
-          if (d < 330) {
+          if (d < 380) {
             // split down the middle, across the line to the ship, so the gun faces it
             e.hidden = false; e.split = a + Math.PI / 2 - e.rot; e.vx *= 0.3; e.vy *= 0.3;
             Sfx.shieldDown(); addParts(e.x, e.y, 12, C.rock, 120, 0.4, 2.5);
@@ -2425,8 +2430,11 @@
       txt(d.name, x, 509, 16, on ? C.eng : C.dim);
     });
     txt('< STICK LEFT / RIGHT >', W / 2 + 290, 508, 12, C.dim, 'left');
-    txt('TOP CREWS', W / 2, 544, 15, C.eng);
-    highs.forEach((h, i) => txt((i + 1) + '.  ' + h.n + '   ' + String(h.s).padStart(7, '0'), W / 2, 566 + i * 21, 15, i === 0 ? C.white : C.dim));
+    txt('START AT', W / 2 - 150, 538, 15, C.dim, 'right');
+    txt((startPick + 1) + '  ' + MISSIONS[startPick].name, W / 2 - 128, 538, 16, startPick ? C.eng : C.white, 'left');
+    txt('^ STICK UP / DOWN v', W / 2 + 290, 538, 12, C.dim, 'left');
+    txt('TOP CREWS', W / 2, 568, 15, C.eng);
+    highs.forEach((h, i) => txt((i + 1) + '.  ' + h.n + '   ' + String(h.s).padStart(7, '0'), W / 2, 589 + i * 20, 15, i === 0 ? C.white : C.dim));
     txt('Short-handed? Idle stations go on AUTO.   F2 swaps player sticks.   ESC quits.', W / 2, H - 22, 12, C.dim);
   }
   function drawBriefing() {
@@ -2499,6 +2507,10 @@
           if (!step) continue;
           diffIdx = clamp(diffIdx + step, 0, DIFFS.length - 1); Sfx.ui();
           try { localStorage.setItem('trinary.diff', String(diffIdx)); } catch (e) { /* storage unavailable */ }
+        }
+        for (const pl of Input.p) {
+          const step = pl.edge.down ? 1 : pl.edge.up ? -1 : 0;
+          if (step) { startPick = (startPick + step + MISSIONS.length) % MISSIONS.length; Sfx.ui(); }
         }
         if (Input.any && stateT > 0.5) { Sfx.ui(); newGame(); }
         break;
