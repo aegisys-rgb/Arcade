@@ -1844,11 +1844,11 @@
     txt(M.def.name + '   ' + results.time.toFixed(1) + 's', W / 2, 138, 18, C.dim);
     const acc = stats.shots ? Math.round(100 * stats.hits / stats.shots) : 0;
     const tips = [
-      ['TOP SPEED  ' + Math.round(stats.topSpeed), 'PICKUPS  ' + stats.picked, 'HULL LOST  ' + Math.round(stats.hullLost)],
-      ['TURRET KILLS  ' + stats.killsGun, 'ACCURACY  ' + acc + '%', 'PODS RESCUED  ' + stats.pods],
+      ['TOP SPEED  ' + Math.round(stats.topSpeed), 'PODS RESCUED  ' + stats.pods, 'PICKUPS  ' + stats.picked, 'HULL LOST  ' + Math.round(stats.hullLost)],
+      ['TURRET KILLS  ' + stats.killsGun, 'ACCURACY  ' + acc + '%'],
       ['DAMAGE BLOCKED  ' + Math.round(stats.absorbed), 'HULL REPAIRED  ' + Math.round(stats.repaired), 'PULSE KILLS  ' + stats.killsEng],
     ];
-    drawCards(180, 170, tips);
+    drawCards(180, 188, tips);
     const rows = [['MISSION CLEAR', results.clear], ['HULL BONUS', results.hullB], ['TIME BONUS', results.timeB]];
     rows.forEach((r, i) => {
       if (stateT < 0.5 + i * 0.4) return;
