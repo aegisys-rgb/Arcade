@@ -17,10 +17,12 @@ Difficulty (Easy / Normal / Hard) is chosen on the title screen with either
 stick, left or right, and is remembered. Harder settings score more.
 
 Eight missions, then it loops harder: asteroid belt run, escape-pod rescue,
-pirate ambush, docking inside a spinning station, pod recovery around a black
-hole, a mined asteroid run, a dreadnought boss, and The Maw.
+pirate ambush, the Dreadnought (a mid-game boss), docking inside a spinning
+station, pod recovery around a black hole, Iron Storm (a mined asteroid run
+where some rocks split open to reveal gun turrets), and The Maw. Finishing a
+mission jumps the ship to hyperspace.
 
-The black hole (mission 5) pulls on everything: gently far out, harder the
+The black hole (mission 6) pulls on everything: gently far out, harder the
 closer you get. At the dashed red event horizon the pull is 90% of the ship's
 thrust, so flying straight out still slowly gains ground; inside it, only
 BOOST can get you out. Debris and enemies orbit and fall in too. Of the six
@@ -36,7 +38,7 @@ frees the ship outright, and the pilot can slow the tow by thrusting away or
 hold against it with boost. Shoot off all four spike banks and it splits open
 to reveal a black hole that hunts the ship; shoot into the hole to finish it.
 
-To jump straight to a mission, open `index.html?start=N` (e.g. `?start=5`). Any station nobody touches for a few seconds goes on AUTO
+To jump straight to a mission, open `index.html?start=N` (e.g. `?start=6`). Any station nobody touches for a few seconds goes on AUTO
 (weaker than a human), so it is playable with one or two people.
 
 ## Running it
