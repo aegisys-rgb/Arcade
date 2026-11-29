@@ -16,9 +16,9 @@ is on, and the hull is shared, so the crew has to talk to each other.
 Difficulty (Easy / Normal / Hard) is chosen on the title screen with either
 stick, left or right, and is remembered. Harder settings score more.
 
-Seven missions, then it loops harder: asteroid belt run, escape-pod rescue,
+Eight missions, then it loops harder: asteroid belt run, escape-pod rescue,
 pirate ambush, docking inside a spinning station, pod recovery around a black
-hole, a mined asteroid run, and a dreadnought boss.
+hole, a mined asteroid run, a dreadnought boss, and The Maw.
 
 The black hole (mission 5) pulls on everything: gently far out, harder the
 closer you get. At the dashed red event horizon the pull is 90% of the ship's
@@ -27,6 +27,14 @@ BOOST can get you out. Debris and enemies orbit and fall in too. Of the six
 pods, two drift in orbit, two hold position (one deep in the well), and two
 hold position inside a shield bubble: the gunner shoots the bubble down, then
 the pilot has 7 seconds to grab the pod before the bubble comes back.
+
+The Maw (mission 8) is a spiked fortress: touching a spike is instant death.
+It launches yellow tractor drones that wrap round the ship and tow it into the
+spikes; while caught, every gunner shot hits the inside of the cage (about 10
+cannon shots or a torpedo and a few shots to break out), the engineer's pulse
+frees the ship outright, and the pilot can slow the tow by thrusting away or
+hold against it with boost. Shoot off all four spike banks and it splits open
+to reveal a black hole that hunts the ship; shoot into the hole to finish it.
 
 To jump straight to a mission, open `index.html?start=N` (e.g. `?start=5`). Any station nobody touches for a few seconds goes on AUTO
 (weaker than a human), so it is playable with one or two people.

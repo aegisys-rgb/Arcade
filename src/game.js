@@ -138,6 +138,7 @@
       drone: { r: 13, hp: 4, score: 100 },
       fighter: { r: 15, hp: 8, score: 200 },
       mine: { r: 14, hp: 2, score: 50 },
+      tractor: { r: 16, hp: 9, score: 150 },
       turret: { r: 20, hp: 26, score: 400 },
       boss: { r: 78, hp: 120, score: 5000 },
     }[type];
@@ -201,6 +202,7 @@
     battle: ['Keep moving. You are the hard target.', 'Cannon the drones, torpedo the fighters.', 'Block incoming fire. Pulse when swarmed.'],
     dock: ['Slip the gap, BRAKE in the bay. B3 reels us in.', 'Clear the mines off our approach.', 'Shield the side the mines come from.'],
     hole: ['Stay out of the red ring. Only BOOST gets us out.', 'Pop the blue bubbles when we are close. They come back.', 'Shield the debris stream. Repair when it is calm.'],
+    maw: ['Spikes kill instantly. Fight the tow, BOOST to hold.', 'Shoot the spike banks. Caught? Fire to break out.', 'The pulse frees us from a drone. Mind the hole inside.'],
     boss: ['Circle it. Never stop moving.', 'Kill the 4 turrets, then the core.', 'Shield toward the dreadnought. Pulse the drones.'],
   };
   const HOLE_MISSION = {
@@ -250,6 +252,214 @@
     },
     done: () => M.rescued >= M.total,
   };
+  // ---------------------------------------------------------------- THE MAW (boss)
+  // A spiked square fortress. Its spikes kill on contact. It launches tractor drones that engulf the
+  // ship and tow it into the spikes; the gunner breaks out by firing from inside. Strip all four
+  // spike banks and it splits open to reveal a black hole, then it hunts the ship.
+  const MAW_B = 95, MAW_SPIKE = 42, MAW_TOW = 600, MAW_CAGE = 36;
+  function mawLocal(m, x, y) {
+    const dx = x - m.x, dy = y - m.y, c = Math.cos(-m.rot), s = Math.sin(-m.rot);
+    const lx = dx * c - dy * s, ly = dx * s + dy * c;
+    const side = Math.abs(lx) >= Math.abs(ly) ? (lx > 0 ? 0 : 2) : (ly > 0 ? 1 : 3);
+    return { lx, ly, side, depth: Math.max(Math.abs(lx), Math.abs(ly)), along: Math.min(Math.abs(lx), Math.abs(ly)) };
+  }
+  function mawOpen(m) {
+    m.phase = 2; m.openT = 0;
+    for (const e of enemies.slice()) if (e.type === 'tractor') killEnemy(e, null);
+    ship.captor = null;
+    toast = 'IT OPENS - THERE IS A BLACK HOLE INSIDE'; toastT = 3;
+    shake = Math.max(shake, 20); Sfx.boom(1.5);
+  }
+  const MAW_MISSION = {
+    name: 'THE MAW', type: 'maw', world: [3000, 2200], par: 170,
+    brief: 'Its spikes kill on contact. Strip them off, then survive what is inside.',
+    setup() {
+      spawnAsts(6, 100, 2900);
+      const bank = Math.round(55 + 15 * diff());
+      M.maw = {
+        x: 2000, y: 1100, vx: 0, vy: 0, rot: 0, t: 0, phase: 1, openT: 0, dead: false,
+        banks: [bank, bank, bank, bank], bankMax: bank, flash: [0, 0, 0, 0],
+        hp: 110 + 30 * diff(), hpMax: 110 + 30 * diff(), coreFlash: 0,
+        targets: [0, 1, 2, 3].map(() => ({ x: 0, y: 0, vx: 0, vy: 0, r: 30, dead: false })),
+        core: { x: 0, y: 0, vx: 0, vy: 0, r: 40, dead: false },
+      };
+      M.spawnT = 4;
+    },
+    update(dt) {
+      const m = M.maw;
+      if (m.dead) return;
+      m.t += dt;
+      for (let i = 0; i < 4; i++) m.flash[i] = Math.max(0, m.flash[i] - dt);
+      m.coreFlash = Math.max(0, m.coreFlash - dt);
+      const dx = ship.x - m.x, dy = ship.y - m.y, d = Math.hypot(dx, dy) || 1;
+      if (m.phase === 1) {
+        m.rot += 0.12 * dt;
+        // creeps toward the crew
+        const sp = d > 450 ? 30 + 5 * diff() : 0;
+        m.vx = lerp(m.vx, dx / d * sp, Math.min(1, dt)); m.vy = lerp(m.vy, dy / d * sp, Math.min(1, dt));
+        // tractor drones
+        M.spawnT -= dt;
+        const maxT = Math.max(1, Math.round((2 + diff()) * D().foes));
+        if (M.spawnT <= 0) {
+          M.spawnT = 5.5 - Math.min(2, diff());
+          if (enemies.filter((e) => e.type === 'tractor').length < maxT) {
+            const a = Math.atan2(dy, dx) + rand(-0.8, 0.8);
+            mkEnemy('tractor', m.x + Math.cos(a) * (MAW_B + 70), m.y + Math.sin(a) * (MAW_B + 70), { capCd: 1 });
+          }
+        }
+        // hull and spikes
+        const L = mawLocal(m, ship.x, ship.y);
+        if (state === 'play') {
+          if (L.depth < MAW_B + 14 && L.along < MAW_B + 14) {
+            // bounce off the armour
+            const n = m.rot + L.side * Math.PI / 2, nx = Math.cos(n), ny = Math.sin(n);
+            const push = MAW_B + 16 - L.depth;
+            ship.x += nx * push; ship.y += ny * push; ship.vx = nx * 220; ship.vy = ny * 220;
+            if (ship.inv <= 0) hurt(8);
+          } else if (L.along < MAW_B + 6 && L.depth < MAW_B + MAW_SPIKE + 8 && m.banks[L.side] > 0) {
+            ship.inv = 0; hurt(1000); addText(ship.x, ship.y - 40, 'IMPALED', C.bad);
+          }
+        }
+        if (m.banks.every((b) => b <= 0)) mawOpen(m);
+      } else {
+        m.openT += dt;
+        m.rot += 0.05 * dt;
+        if (m.openT > 1.2) {
+          if (!M.hole) M.hole = { x: m.x, y: m.y, R: 115, core: 32, spin: 0 };
+          // hunts the ship, a little slower than it can fly
+          const sp = 80 + 12 * diff();
+          m.vx = lerp(m.vx, dx / d * sp, Math.min(1, dt * 0.8)); m.vy = lerp(m.vy, dy / d * sp, Math.min(1, dt * 0.8));
+        }
+      }
+      m.x = clamp(m.x + m.vx * dt, 250, world.w - 250); m.y = clamp(m.y + m.vy * dt, 250, world.h - 250);
+      if (M.hole) { M.hole.x = m.x; M.hole.y = m.y; M.hole.spin += dt; }
+      for (let i = 0; i < 4; i++) {
+        const a = m.rot + i * Math.PI / 2, t = m.targets[i];
+        t.x = m.x + Math.cos(a) * (MAW_B + MAW_SPIKE * 0.5); t.y = m.y + Math.sin(a) * (MAW_B + MAW_SPIKE * 0.5);
+        t.vx = m.vx; t.vy = m.vy; t.dead = m.banks[i] <= 0;
+      }
+      m.core.x = m.x; m.core.y = m.y; m.core.vx = m.vx; m.core.vy = m.vy;
+      if (m.hp <= 0) {
+        m.dead = true; m.core.dead = true;
+        for (let i = 0; i < 8; i++) explode(m.x + rand(-110, 110), m.y + rand(-110, 110), 1.3, pick([C.bad, C.eng, '#ffffff', '#ff8a3c']));
+        addScore(8000 * (1 + G.loop), m.x, m.y);
+        M.hole = null;
+        for (const e of enemies.slice()) killEnemy(e, null);
+        bullets.length = 0;
+      }
+    },
+    shotHit(s) {
+      const m = M.maw;
+      if (!m || m.dead) return false;
+      if (m.phase === 1) {
+        const L = mawLocal(m, s.x, s.y);
+        if (L.depth > MAW_B + MAW_SPIKE || L.along > MAW_B + 4) return false;
+        if (m.banks[L.side] > 0) {
+          m.banks[L.side] -= s.dmg; m.flash[L.side] = 0.08;
+          if (m.banks[L.side] <= 0) {
+            m.banks[L.side] = 0;
+            const a = m.rot + L.side * Math.PI / 2;
+            for (let k = -2; k <= 2; k++) explode(m.x + Math.cos(a) * MAW_B - Math.sin(a) * k * 36, m.y + Math.sin(a) * MAW_B + Math.cos(a) * k * 36, 0.5, C.bad);
+            addScore(1000 * (1 + G.loop), m.x + Math.cos(a) * 160, m.y + Math.sin(a) * 160);
+            addText(m.x + Math.cos(a) * 160, m.y + Math.sin(a) * 160 - 24, 'SPIKES DOWN', C.hull);
+          }
+        } else addParts(s.x, s.y, 4, '#8899aa', 100, 0.3, 2); // bare armour
+        return true;
+      }
+      if (m.openT < 1.2) return false;
+      if (Math.hypot(s.x - m.x, s.y - m.y) > 64) return false;
+      m.hp -= s.dmg; m.coreFlash = 0.1;
+      return true;
+    },
+    pulse() {
+      const m = M.maw;
+      if (!m || m.dead) return;
+      if (m.phase === 1) {
+        for (let i = 0; i < 4; i++) if (m.banks[i] > 0 && dist(m.targets[i], ship) < PULSE_R + 40) { m.banks[i] = Math.max(0.01, m.banks[i] - 12); m.flash[i] = 0.15; }
+      } else if (dist(m, ship) < PULSE_R + 64) { m.hp -= 12; m.coreFlash = 0.15; }
+    },
+    lockables() {
+      const m = M.maw;
+      if (!m || m.dead) return [];
+      return m.phase === 1 ? m.targets.filter((t) => !t.dead) : (m.openT > 1.2 ? [m.core] : []);
+    },
+    objective: () => {
+      const m = M.maw;
+      if (ship.captor) return 'CAPTURED! GUNNER: FIRE TO BREAK OUT';
+      if (m.phase === 1) return 'DESTROY THE SPIKE BANKS  ' + m.banks.filter((b) => b <= 0).length + '/4';
+      return 'SHOOT INTO THE BLACK HOLE  ' + Math.max(0, Math.ceil(100 * m.hp / m.hpMax)) + '%';
+    },
+    nav: () => (M.maw && !M.maw.dead ? M.maw : null),
+    done: () => M.maw.dead,
+  };
+
+  function drawMaw(m) {
+    ctx.save(); ctx.translate(m.x, m.y); ctx.rotate(m.rot);
+    const B = MAW_B;
+    if (m.phase === 1) {
+      ctx.fillStyle = '#1a0c16'; ctx.strokeStyle = C.bad; ctx.lineWidth = 4; ctx.lineJoin = 'round'; glow(C.bad, 18);
+      ctx.fillRect(-B, -B, 2 * B, 2 * B); ctx.strokeRect(-B, -B, 2 * B, 2 * B); noGlow();
+      ctx.strokeStyle = '#7a2a3a'; ctx.lineWidth = 2; ctx.setLineDash([10, 8]); ctx.strokeRect(-B + 18, -B + 18, 2 * B - 36, 2 * B - 36); ctx.setLineDash([]);
+      // closed iris
+      ctx.fillStyle = '#3a1020'; ctx.strokeStyle = C.bad; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, 36, 0, TAU); ctx.fill(); ctx.stroke();
+      for (let i = 0; i < 6; i++) { const a = i * TAU / 6 + m.t * 0.5; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * 36, Math.sin(a) * 36); ctx.stroke(); }
+      for (let i = 0; i < 4; i++) {
+        ctx.save(); ctx.rotate(i * Math.PI / 2);
+        if (m.banks[i] > 0) {
+          ctx.fillStyle = m.flash[i] > 0 ? '#ffffff' : '#5a1520'; ctx.strokeStyle = m.flash[i] > 0 ? '#ffffff' : '#ff7a6a'; ctx.lineWidth = 2.5; glow(C.bad, 10);
+          for (let j = 0; j < 5; j++) {
+            const y0 = -B + j * (2 * B / 5), y1 = y0 + 2 * B / 5;
+            ctx.beginPath(); ctx.moveTo(B, y0 + 2); ctx.lineTo(B + MAW_SPIKE, (y0 + y1) / 2); ctx.lineTo(B, y1 - 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+          }
+          noGlow();
+          // the bank's health bar sits off each side, as in the sketch
+          const f = m.banks[i] / m.bankMax, bx = B + MAW_SPIKE + 22;
+          ctx.fillStyle = 'rgba(10,18,32,0.8)'; ctx.fillRect(bx, -48, 14, 96);
+          ctx.fillStyle = C.bad; ctx.fillRect(bx + 2, -46, 10, 92 * f);
+          ctx.strokeStyle = C.bad; ctx.lineWidth = 1.5; ctx.strokeRect(bx, -48, 14, 96);
+        } else {
+          ctx.strokeStyle = '#6b3a44'; ctx.lineWidth = 3;
+          for (let j = 0; j < 5; j++) { const y = -B + (j + 0.5) * (2 * B / 5); ctx.beginPath(); ctx.moveTo(B, y); ctx.lineTo(B + 8, y); ctx.stroke(); }
+        }
+        ctx.restore();
+      }
+    } else {
+      // split open: four armour plates slide back, revealing the hole drawn underneath
+      const o = 40 * Math.min(1, m.openT / 1.2);
+      for (let i = 0; i < 4; i++) {
+        ctx.save(); ctx.rotate(i * Math.PI / 2);
+        ctx.fillStyle = '#1a0c16'; ctx.strokeStyle = m.coreFlash > 0 ? '#ffffff' : C.bad; ctx.lineWidth = 4; glow(C.bad, 14);
+        ctx.beginPath(); ctx.moveTo(B + o, -B - o); ctx.lineTo(B + o + 26, -B - o + 26); ctx.lineTo(B + o + 26, B + o - 26); ctx.lineTo(B + o, B + o); ctx.closePath(); ctx.fill(); ctx.stroke();
+        noGlow();
+        ctx.strokeStyle = '#7a2a3a'; ctx.lineWidth = 2;
+        for (const y of [-B * 0.6, 0, B * 0.6]) { ctx.beginPath(); ctx.moveTo(B + o + 26, y); ctx.quadraticCurveTo(B + o + 44, y + 10, B + o + 40, y + 24); ctx.stroke(); }
+        ctx.restore();
+      }
+      ctx.strokeStyle = C.bad; ctx.globalAlpha = 0.5; ctx.lineWidth = 2; ctx.setLineDash([10, 8]);
+      ctx.strokeRect(-B - o + 10, -B - o + 10, 2 * (B + o) - 20, 2 * (B + o) - 20); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+    if (m.phase === 2) bar(m.x - 70, m.y - MAW_B - 80, 140, 9, m.hp / m.hpMax, C.bad);
+  }
+  function drawCaptured() {
+    const e = ship.captor;
+    if (!e || e.dead) return;
+    // tow line back to the maw
+    if (M.maw && !M.maw.dead) {
+      ctx.strokeStyle = '#ffe14d'; ctx.lineWidth = 3; ctx.globalAlpha = 0.6; ctx.setLineDash([12, 8]); ctx.lineDashOffset = -stateT * 120;
+      ctx.beginPath(); ctx.moveTo(ship.x, ship.y); ctx.lineTo(M.maw.x, M.maw.y); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    // the drone wrapped round the ship: a yellow star-shaped cage
+    ctx.save(); ctx.translate(ship.x, ship.y); ctx.rotate(stateT * 1.5);
+    ctx.strokeStyle = e.flash > 0 ? '#ffffff' : '#ffe14d'; ctx.fillStyle = 'rgba(255,225,77,0.12)'; ctx.lineWidth = 3; glow('#ffe14d', 16);
+    ctx.beginPath();
+    for (let i = 0; i < 12; i++) { const a = i * TAU / 12, r = i % 2 ? MAW_CAGE - 10 : MAW_CAGE + 8; if (i) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.closePath(); ctx.fill(); ctx.stroke(); noGlow();
+    ctx.restore();
+    bar(ship.x - 30, ship.y + MAW_CAGE + 14, 60, 7, e.hp / e.maxHp, '#ffe14d');
+  }
+
   const MISSIONS = [
     {
       name: 'THE BELT', type: 'run', world: [12000, 1800], par: 80, meteors: 2,
@@ -375,6 +585,7 @@
       nav: () => (M.boss && !M.boss.dead ? M.boss : null),
       done: () => !M.boss || M.boss.dead,
     },
+    MAW_MISSION,
   ];
 
   // ---------------------------------------------------------------- game flow
@@ -384,7 +595,7 @@
       shield: 100, shieldAng: 0, shieldOn: true, shieldHitT: 9, shieldFlash: 0,
       boost: 1, boosting: false, thrusting: false, braking: false, field: false, fieldLock: false,
       heat: 0, overheated: false, turretCd: 0, turretAng: 0,
-      torpCd: 0, autoTorpMul: 2.5, pulse: 0, pulseFx: 0, repairing: false,
+      captor: null, torpCd: 0, autoTorpMul: 2.5, pulse: 0, pulseFx: 0, repairing: false,
     };
   }
   // index.html?start=N begins a new game at mission N (handy for trying a particular level)
@@ -474,6 +685,7 @@
   function killEnemy(e, by) {
     if (e.dead) return;
     e.dead = true;
+    if (ship && ship.captor === e) { ship.captor = null; addText(ship.x, ship.y - 50, 'BROKE FREE', C.hull); }
     explode(e.x, e.y, e.type === 'boss' ? 2.2 : e.type === 'turret' ? 0.9 : 0.6, e.type === 'mine' ? C.eng : C.bad);
     if (by) {
       addScore(e.score * (1 + G.loop), e.x, e.y);
@@ -528,6 +740,10 @@
       if (e.dead || e.dormant || (e.type === 'boss' && turretsAlive())) continue; // armoured boss: lock its turrets instead
       const d = Math.hypot(e.x - ax, e.y - ay) - e.r * 0.5; // big targets are a little easier to catch
       if (d < bd) { bd = d; best = e; }
+    }
+    if (M.def.lockables) for (const t of M.def.lockables()) {
+      const d = Math.hypot(t.x - ax, t.y - ay) - t.r * 0.5;
+      if (d < bd) { bd = d; best = t; }
     }
     return best;
   }
@@ -599,12 +815,23 @@
     }
   }
 
+  // Engulfed by a tractor drone: every shot hits the inside of its hull.
+  function shootCaptor(ax, ay, dmg) {
+    const e = ship.captor;
+    if (!e || e.dead) return false;
+    const a = Math.atan2(ay - ship.y, ax - ship.x);
+    addParts(ship.x + Math.cos(a) * MAW_CAGE, ship.y + Math.sin(a) * MAW_CAGE, dmg > 2 ? 14 : 4, '#ffe14d', 140, 0.3, 2.5);
+    stats.shots++; stats.hits++;
+    damageEnemy(e, dmg, 'gun');
+    return true;
+  }
   // GUNNER: the only station with weapons. Left = rapid cannon, right = slow heavy torpedo.
   function fireCannon(ax, ay, rateMul) {
     if (ship.turretCd > 0 || ship.overheated) return;
     ship.turretCd = 0.12 / rateMul;
     ship.heat += 0.06;
     if (ship.heat >= 1) { ship.heat = 1; ship.overheated = true; Sfx.overheat(); addText(ship.x, ship.y - 60, 'OVERHEAT', C.gun); }
+    if (shootCaptor(ax, ay, 1.5)) { Sfx.laser(); return; }
     const a = Math.atan2(ay - ship.y, ax - ship.x) + rand(-0.025, 0.025);
     playerShot(ship.x + Math.cos(a) * 18, ship.y + Math.sin(a) * 18, a, 950, 1.5, 'gun', 0.7);
     Sfx.laser();
@@ -612,6 +839,7 @@
   function fireTorpedo(ax, ay, reloadMul) {
     if (ship.torpCd > 0) return;
     ship.torpCd = TORP_RELOAD * reloadMul;
+    if (shootCaptor(ax, ay, 8)) { Sfx.torpedo(); return; }
     const a = Math.atan2(ay - ship.y, ax - ship.x);
     // flies straight through the crosshair and keeps going until it hits something
     shots.push({
@@ -647,10 +875,11 @@
     } else {
       // Auto-gunner. On missions where enemies must be destroyed (ambush, dreadnought) it fights at full
       // speed so those missions don't drag; elsewhere it is slow, a stopgap rather than a substitute.
-      const combat = M.def.type === 'battle' || M.def.type === 'boss';
+      const combat = M.def.type === 'battle' || M.def.type === 'boss' || M.def.type === 'maw';
       let tgt = null, bd = combat ? 950 : 520, isEnemy = false;
       for (const e of enemies) { if (e.dormant) continue; const d = dist(e, ship); if (d < bd && !(e.type === 'boss' && turretsAlive())) { bd = d; tgt = e; isEnemy = true; } }
       if (!tgt) { bd = 190; for (const a of asts) { const d = dist(a, ship) - a.r; if (d < bd) { bd = d; tgt = a; } } }
+      if (!tgt && M.def.lockables) { bd = 950; for (const t of M.def.lockables()) { const d = dist(t, ship); if (d < bd) { bd = d; tgt = t; isEnemy = true; } } }
       if (!tgt) { bd = 480; for (const p of pickups) { if (!(p.shield > 0)) continue; const d = dist(p, ship); if (d < bd) { bd = d; tgt = p; } } }
       const lead = tgt ? dist(tgt, ship) / 950 : 0; // aim where the target will be
       // shots inherit 40% of the ship's velocity, so lead by the target's velocity relative to that
@@ -669,6 +898,7 @@
       const onTarget = !!tgt && Math.abs(angDiff(na, want)) < (combat ? 0.1 : 0.07);
       fire = onTarget && ship.heat < (combat ? 0.9 : 0.7);
       torp = onTarget && isEnemy;
+      if (ship.captor) { fire = ship.heat < 0.9; torp = true; } // caught: shoot our way out
       rate = combat ? 1 : 0.4;
       ship.autoTorpMul = combat ? 1.2 : 2.5;
     }
@@ -699,6 +929,7 @@
       if (a.dead || dist(a, ship) > PULSE_R + a.r) continue;
       const an = Math.atan2(a.y - ship.y, a.x - ship.x); a.vx += Math.cos(an) * 260; a.vy += Math.sin(an) * 260;
     }
+    if (M.def.pulse) M.def.pulse();
   }
   function updateEngineer(dt) {
     const p = Input.p[ENGINEER_STICK];
@@ -788,6 +1019,28 @@
         if (sp > mx) { e.vx *= mx / sp; e.vy *= mx / sp; }
         e.ang = a; e.cd -= dt;
         if (e.cd <= 0 && d < 640) { enemyFire(e); e.cd = 1.3 * D().fire / (1 + 0.2 * diff()) + rand(0, 0.6); }
+      } else if (e.type === 'tractor') {
+        if (ship.captor === e) {
+          // wrapped round the ship, towing it back toward the maw's spikes
+          e.x = ship.x; e.y = ship.y; e.vx = ship.vx; e.vy = ship.vy;
+          const m = M.maw;
+          if (m && !m.dead) { const ta = Math.atan2(m.y - ship.y, m.x - ship.x); ship.vx += Math.cos(ta) * MAW_TOW * dt; ship.vy += Math.sin(ta) * MAW_TOW * dt; }
+          continue;
+        }
+        e.capCd -= dt;
+        // while another drone has us, the rest circle at a distance
+        const want = ship.captor ? 260 : 0, radial = ship.captor ? clamp((d - want) / 200, -1, 1) : 1;
+        e.vx += (Math.cos(a) * radial + (ship.captor ? Math.cos(a + Math.PI / 2) : 0)) * 300 * dt;
+        e.vy += (Math.sin(a) * radial + (ship.captor ? Math.sin(a + Math.PI / 2) : 0)) * 300 * dt;
+        const sp = Math.hypot(e.vx, e.vy), mx = 175 + 15 * diff();
+        if (sp > mx) { e.vx *= mx / sp; e.vy *= mx / sp; }
+        e.ang = a;
+        if (!ship.captor && d < 110 && e.capCd <= 0 && state === 'play') {
+          ship.captor = e; Sfx.shieldDown(); shake = Math.max(shake, 8);
+          e.hp = e.maxHp = 14 + 4 * diff(); // the closed cage is tougher than the drone in flight
+          addText(ship.x, ship.y - 50, 'CAPTURED!', '#ffe14d');
+          continue;
+        }
       } else if (e.type === 'mine') {
         if (d < 180) e.armed = true;
         if (e.armed) {
@@ -818,6 +1071,7 @@
       e.x += e.vx * dt; e.y += e.vy * dt;
       e.x = clamp(e.x, e.r, world.w - e.r); e.y = clamp(e.y, e.r, world.h - e.r);
 
+      if (e.type === 'tractor') continue; // tractors grab rather than ram
       // contact with the ship / shield
       const an = Math.atan2(-dy, -dx); // direction from ship to enemy
       const blocked = shieldBlocks(an);
@@ -878,6 +1132,7 @@
         if (p.shield <= 0) { p.shield = 0; p.reboot = 0; explode(p.x, p.y, 0.35, '#8fd8ff'); addText(p.x, p.y - 44, 'BUBBLE DOWN - GRAB IT!', C.hull); }
         break;
       }
+      if (!hit && M.def.shotHit && M.def.shotHit(s)) hit = M.maw;
       if (hit && s.torp) detonate(s, hit);
       if (hit) { s.life = 0; stats.hits++; addParts(s.x, s.y, 4, s.by === 'gun' ? C.gun : C.pilot, 120, 0.25, 2); }
     }
@@ -1112,6 +1367,7 @@
     ctx.strokeRect(0, 0, world.w, world.h); ctx.setLineDash([]);
 
     if (M.hole && vis(M.hole, 900)) drawHole(M.hole);
+    if (M.maw && !M.maw.dead && vis(M.maw, 260)) drawMaw(M.maw);
     if (M.gate && vis(M.gate, 150)) {
       const g = M.gate;
       ctx.save(); ctx.translate(g.x, g.y);
@@ -1226,6 +1482,13 @@
       } else if (e.type === 'fighter') {
         ctx.rotate(e.ang); glow(C.bad, 8);
         ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(0, -7); ctx.lineTo(-12, -16); ctx.lineTo(-8, 0); ctx.lineTo(-12, 16); ctx.lineTo(0, 7); ctx.closePath(); ctx.fill(); ctx.stroke();
+      } else if (e.type === 'tractor') {
+        if (ship.captor === e) { ctx.restore(); continue; } // drawn as the cage round the ship
+        ctx.rotate(e.ang); glow('#ffe14d', 12);
+        ctx.strokeStyle = e.flash > 0 ? '#ffffff' : e.stun > 0 ? '#8fa8ff' : '#ffe14d'; ctx.fillStyle = '#2b2608';
+        // an open claw facing the ship
+        ctx.beginPath(); ctx.arc(0, 0, 15, 0.7, TAU - 0.7); ctx.lineTo(4, -6); ctx.arc(0, 0, 7, -0.9, 0.9, true); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(Math.cos(0.7) * 15, Math.sin(0.7) * 15); ctx.lineTo(22, 9); ctx.moveTo(Math.cos(-0.7) * 15, Math.sin(-0.7) * 15); ctx.lineTo(22, -9); ctx.stroke();
       } else if (e.type === 'mine') {
         ctx.rotate(e.t);
         const c2 = e.armed ? (Math.floor(e.t * 8) % 2 ? C.bad : '#ffffff') : C.eng;
@@ -1274,7 +1537,7 @@
     }
     noGlow();
 
-    if (state !== 'gameover') drawShip();
+    if (state !== 'gameover') { drawShip(); drawCaptured(); }
 
     ctx.globalCompositeOperation = 'lighter';
     for (const p of parts) {
