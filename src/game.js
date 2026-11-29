@@ -208,7 +208,7 @@
     battle: ['Keep moving. You are the hard target.', 'Cannon the drones, torpedo the fighters.', 'Block incoming fire. Pulse when swarmed.'],
     dock: ['Slip the gap, BRAKE in the bay. B3 reels us in.', 'Clear the mines off our approach.', 'Shield the side the mines come from.'],
     hole: ['Stay out of the red ring. Only BOOST gets us out.', 'Pop the blue bubbles when we are close. They come back.', 'Shield the debris stream. Repair when it is calm.'],
-    maw: ['Spikes kill instantly. Fight the tow, BOOST to hold.', 'Shoot the spike banks. Caught? Fire to break out.', 'The pulse jams a drone tow for a moment. Use it well.'],
+    maw: ['Spikes kill instantly. Fight the tow, BOOST to hold.', 'Shoot the spike banks. Caught? Fire to break out.', 'Caught? Pulse cracks the cage. Gunner finishes it.'],
     boss: ['Circle it. Never stop moving.', 'Kill the 4 turrets, then the core.', 'Shield toward the dreadnought. Pulse the drones.'],
   };
   const HOLE_MISSION = {
@@ -462,6 +462,14 @@
     ctx.beginPath();
     for (let i = 0; i < 12; i++) { const a = i * TAU / 12, r = i % 2 ? MAW_CAGE - 10 : MAW_CAGE + 8; if (i) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
     ctx.closePath(); ctx.fill(); ctx.stroke(); noGlow();
+    if (e.cracked) {
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.8;
+      for (const [a, l] of [[0.4, 1], [2.3, 0.8], [4.1, 0.9]]) {
+        const r0 = MAW_CAGE + 6, r1 = r0 - 22 * l;
+        ctx.beginPath(); ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); ctx.lineTo(Math.cos(a + 0.12) * (r0 - 10 * l), Math.sin(a + 0.12) * (r0 - 10 * l)); ctx.lineTo(Math.cos(a - 0.05) * r1, Math.sin(a - 0.05) * r1); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
     ctx.restore();
     bar(ship.x - 30, ship.y + MAW_CAGE + 14, 60, 7, e.hp / e.maxHp, '#ffe14d');
   }
@@ -755,7 +763,7 @@
     }
     return best;
   }
-  const PULSE_R = 300, PULSE_CD = 30, TRACTOR_JAM = 1.8;     // engineer's emergency pulse
+  const PULSE_R = 300, PULSE_CD = 30, TRACTOR_JAM = 2.5;     // engineer's emergency pulse
 
   // PILOT: point the stick to fly that way. No weapons - boost, brake and the attractor field.
   function updatePilot(dt) {
@@ -939,7 +947,17 @@
     for (const e of enemies.slice()) {
       if (e.dead || dist(e, ship) > PULSE_R + e.r) continue;
       // tractor drones shrug the blast off, but it jams them for a moment
-      if (e.type === 'tractor') { e.stun = TRACTOR_JAM; e.flash = 0.2; if (ship.captor === e) addText(ship.x, ship.y - 50, 'TOW JAMMED', C.eng); continue; }
+      if (e.type === 'tractor') {
+        e.stun = TRACTOR_JAM; e.flash = 0.2;
+        if (ship.captor === e) {
+          // cracks the cage to half strength (never breaks it): the gunner finishes the job
+          e.hp = Math.max(1, e.hp - e.maxHp / 2); e.cracked = true;
+          addText(ship.x, ship.y - 50, 'CAGE CRACKED - TOW JAMMED', C.eng);
+        } else {
+          const an = Math.atan2(e.y - ship.y, e.x - ship.x); e.vx = Math.cos(an) * 380; e.vy = Math.sin(an) * 380; // blown clear
+        }
+        continue;
+      }
       damageEnemy(e, 12, 'eng');
     }
     for (const a of asts.slice()) if (!a.dead && dist(a, ship) < PULSE_R + a.r) damageAst(a, 12, 'eng');
@@ -1062,7 +1080,7 @@
           if (m && !m.dead) { const ta = Math.atan2(m.y - ship.y, m.x - ship.x); ship.vx += Math.cos(ta) * MAW_TOW * dt; ship.vy += Math.sin(ta) * MAW_TOW * dt; }
           continue;
         }
-        if (e.stun > 0) { e.stun -= dt; const k = Math.exp(-3 * dt); e.vx *= k; e.vy *= k; e.capCd = Math.max(e.capCd, 0.5); }
+        if (e.stun > 0) { e.stun -= dt; const k = Math.exp(-1.2 * dt); e.vx *= k; e.vy *= k; e.capCd = Math.max(e.capCd, 0.5); }
         else {
         e.capCd -= dt;
         // while another drone has us, the rest circle at a distance

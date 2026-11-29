@@ -34,7 +34,8 @@ Critical Mass (mission 8) is a spiked fortress: touching a spike is instant deat
 It launches yellow tractor drones that wrap round the ship and tow it into the
 spikes; while caught, every gunner shot hits the inside of the cage (about 10
 cannon shots or a torpedo and a few shots to break out), the engineer's pulse
-jams a drone's tow for about two seconds without destroying it, and the pilot can slow the tow by thrusting away or
+cracks the cage to half strength and jams the tow for 2.5 seconds (it never
+breaks the cage alone, and it blows free-flying drones back), and the pilot can slow the tow by thrusting away or
 hold against it with boost. Shoot off all four spike banks and it splits open
 to reveal a black hole that hunts the ship; shoot into the hole to finish it.
 
