@@ -208,7 +208,7 @@
     battle: ['Keep moving. You are the hard target.', 'Cannon the drones, torpedo the fighters.', 'Block incoming fire. Pulse when swarmed.'],
     dock: ['Slip the gap, BRAKE in the bay. B3 reels us in.', 'Clear the mines off our approach.', 'Shield the side the mines come from.'],
     hole: ['Stay out of the red ring. Only BOOST gets us out.', 'Pop the blue bubbles when we are close. They come back.', 'Shield the debris stream. Repair when it is calm.'],
-    maw: ['Spikes kill instantly. Fight the tow, BOOST to hold.', 'Shoot the spike banks. Caught? Fire to break out.', 'The pulse frees us from a drone. Mind the hole inside.'],
+    maw: ['Spikes kill instantly. Fight the tow, BOOST to hold.', 'Shoot the spike banks. Caught? Fire to break out.', 'The pulse jams a drone tow for a moment. Use it well.'],
     boss: ['Circle it. Never stop moving.', 'Kill the 4 turrets, then the core.', 'Shield toward the dreadnought. Pulse the drones.'],
   };
   const HOLE_MISSION = {
@@ -533,7 +533,7 @@
       brief: 'A pirate flagship blocks the way home. Strip its turrets, then crack the core.',
       setup() {
         spawnAsts(8, 100, 2700);
-        const b = mkEnemy('boss', 1900, 1000, { hp: 160 + 60 * diff(), rot: 0, burstT: 3, spawnT: 6 });
+        const b = mkEnemy('boss', 1900, 1000, { hp: 120 + 45 * diff(), rot: 0, burstT: 3, spawnT: 6 });
         M.boss = b;
         for (let i = 0; i < 4; i++) mkEnemy('turret', b.x, b.y, { parent: b, off: i * TAU / 4 + TAU / 8, hp: 20 + 8 * diff() });
       },
@@ -618,7 +618,7 @@
     asts = []; enemies = []; bullets = []; shots = []; pickups = []; parts = []; texts = [];
     ship = mkShip(260, world.h / 2);
     M = { def, doneT: 0 };
-    stats = { shots: 0, hits: 0, killsGun: 0, killsEng: 0, picked: 0, absorbed: 0, hullLost: 0, repaired: 0, topSpeed: 0, pods: 0 };
+    stats = { shots: 0, hits: 0, missiles: 0, killsGun: 0, killsEng: 0, picked: 0, absorbed: 0, hullLost: 0, repaired: 0, topSpeed: 0, pods: 0 };
     mTime = 0; shake = 0; paused = false;
     cross.x = W / 2 + 160; cross.y = H / 2;
     cam.x = clamp(ship.x - W / 2, 0, world.w - W); cam.y = clamp(ship.y - H / 2, 0, world.h - H);
@@ -755,7 +755,7 @@
     }
     return best;
   }
-  const PULSE_R = 300, PULSE_CD = 30;     // engineer's emergency pulse
+  const PULSE_R = 300, PULSE_CD = 30, TRACTOR_JAM = 1.8;     // engineer's emergency pulse
 
   // PILOT: point the stick to fly that way. No weapons - boost, brake and the attractor field.
   function updatePilot(dt) {
@@ -847,7 +847,7 @@
   function fireTorpedo(ax, ay, reloadMul) {
     if (ship.torpCd > 0) return;
     ship.torpCd = TORP_RELOAD * reloadMul;
-    if (shootCaptor(ax, ay, 8)) { Sfx.torpedo(); return; }
+    if (shootCaptor(ax, ay, 8)) { stats.missiles++; Sfx.torpedo(); return; }
     const a = Math.atan2(ay - ship.y, ax - ship.x);
     // flies straight through the crosshair and keeps going until it hits something
     shots.push({
@@ -862,9 +862,15 @@
     let n = 0;
     explode(s.x, s.y, 0.55, C.gun);
     parts.push({ x: s.x, y: s.y, vx: 0, vy: 0, life: 0.22, max: 0.22, color: C.gun, size: TORP_BLAST, ring: true });
-    for (const e of enemies.slice()) if (e !== direct && !e.dead && Math.hypot(e.x - s.x, e.y - s.y) < TORP_BLAST + e.r) { damageEnemy(e, 4, 'gun'); n++; }
+    for (const e of enemies.slice()) {
+      if (e === direct || e.dead) continue;
+      const d = Math.hypot(e.x - s.x, e.y - s.y) - e.r;
+      if (d > TORP_BLAST) continue;
+      // anything within 50px of the burst takes the full hit, so ships stacked together go down together
+      damageEnemy(e, d < 50 ? s.dmg : lerp(s.dmg, s.dmg / 2, (d - 50) / (TORP_BLAST - 50)), 'gun'); n++;
+    }
     for (const a of asts.slice()) if (a !== direct && !a.dead && Math.hypot(a.x - s.x, a.y - s.y) < TORP_BLAST + a.r) { damageAst(a, 4, 'gun'); n++; }
-    if (!direct && n) stats.hits++;
+    if (!direct && n) { stats.hits++; stats.missiles++; }
   }
   function updateGunner(dt) {
     const m = Input.mouse;
@@ -930,7 +936,12 @@
     if (ship.pulse > 0) return;
     ship.pulse = PULSE_CD; ship.pulseFx = 0.5; Sfx.emp(); Sfx.boom(1); shake = Math.max(shake, 18);
     for (const b of bullets) if (dist(b, ship) < PULSE_R) { b.life = 0; addParts(b.x, b.y, 3, C.eng, 80, 0.3, 2); }
-    for (const e of enemies.slice()) if (!e.dead && dist(e, ship) < PULSE_R + e.r) damageEnemy(e, 12, 'eng');
+    for (const e of enemies.slice()) {
+      if (e.dead || dist(e, ship) > PULSE_R + e.r) continue;
+      // tractor drones shrug the blast off, but it jams them for a moment
+      if (e.type === 'tractor') { e.stun = TRACTOR_JAM; e.flash = 0.2; if (ship.captor === e) addText(ship.x, ship.y - 50, 'TOW JAMMED', C.eng); continue; }
+      damageEnemy(e, 12, 'eng');
+    }
     for (const a of asts.slice()) if (!a.dead && dist(a, ship) < PULSE_R + a.r) damageAst(a, 12, 'eng');
     // whatever rubble is left gets thrown clear
     for (const a of asts) {
@@ -1013,7 +1024,7 @@
         if (e.cd <= 0 && d < 760) { enemyFire(e); e.cd = 1.1 * D().fire / (1 + 0.2 * diff()) + rand(0, 0.6); }
         continue;
       }
-      if (e.stun > 0) {
+      if (e.stun > 0 && e.type !== 'tractor') {
         e.stun -= dt; const k = Math.exp(-3 * dt); e.vx *= k; e.vy *= k;
       } else if (e.type === 'drone') {
         e.vx += Math.cos(a) * 380 * dt; e.vy += Math.sin(a) * 380 * dt; e.ang = a;
@@ -1047,9 +1058,12 @@
           // wrapped round the ship, towing it back toward the maw's spikes
           e.x = ship.x; e.y = ship.y; e.vx = ship.vx; e.vy = ship.vy;
           const m = M.maw;
+          if (e.stun > 0) { e.stun -= dt; continue; } // jammed by the pulse: no tow for a moment
           if (m && !m.dead) { const ta = Math.atan2(m.y - ship.y, m.x - ship.x); ship.vx += Math.cos(ta) * MAW_TOW * dt; ship.vy += Math.sin(ta) * MAW_TOW * dt; }
           continue;
         }
+        if (e.stun > 0) { e.stun -= dt; const k = Math.exp(-3 * dt); e.vx *= k; e.vy *= k; e.capCd = Math.max(e.capCd, 0.5); }
+        else {
         e.capCd -= dt;
         // while another drone has us, the rest circle at a distance
         const want = ship.captor ? 260 : 0, radial = ship.captor ? clamp((d - want) / 200, -1, 1) : 1;
@@ -1063,6 +1077,7 @@
           e.hp = e.maxHp = 14 + 4 * diff(); // the closed cage is tougher than the drone in flight
           addText(ship.x, ship.y - 50, 'CAPTURED!', '#ffe14d');
           continue;
+        }
         }
       } else if (e.type === 'mine') {
         if (d < 180) e.armed = true;
@@ -1156,7 +1171,7 @@
         break;
       }
       if (!hit && M.def.shotHit && M.def.shotHit(s)) hit = M.maw;
-      if (hit && s.torp) detonate(s, hit);
+      if (hit && s.torp) { detonate(s, hit); stats.missiles++; }
       if (hit) { s.life = 0; stats.hits++; addParts(s.x, s.y, 4, s.by === 'gun' ? C.gun : C.pilot, 120, 0.25, 2); }
     }
   }
@@ -1845,7 +1860,7 @@
     const acc = stats.shots ? Math.round(100 * stats.hits / stats.shots) : 0;
     const tips = [
       ['TOP SPEED  ' + Math.round(stats.topSpeed), 'PODS RESCUED  ' + stats.pods, 'PICKUPS  ' + stats.picked, 'HULL LOST  ' + Math.round(stats.hullLost)],
-      ['TURRET KILLS  ' + stats.killsGun, 'ACCURACY  ' + acc + '%'],
+      ['TURRET KILLS  ' + stats.killsGun, 'MISSILE STRIKES  ' + stats.missiles, 'ACCURACY  ' + acc + '%'],
       ['DAMAGE BLOCKED  ' + Math.round(stats.absorbed), 'HULL REPAIRED  ' + Math.round(stats.repaired), 'PULSE KILLS  ' + stats.killsEng],
     ];
     drawCards(180, 188, tips);
