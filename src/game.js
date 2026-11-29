@@ -258,7 +258,7 @@
     },
     done: () => M.rescued >= M.total,
   };
-  // ---------------------------------------------------------------- THE MAW (boss)
+  // ---------------------------------------------------------------- CRITICAL MASS (boss; "maw" in code)
   // A spiked square fortress. Its spikes kill on contact. It launches tractor drones that engulf the
   // ship and tow it into the spikes; the gunner breaks out by firing from inside. Strip all four
   // spike banks and it splits open to reveal a black hole, then it hunts the ship.
@@ -277,7 +277,7 @@
     shake = Math.max(shake, 20); Sfx.boom(1.5);
   }
   const MAW_MISSION = {
-    name: 'THE MAW', type: 'maw', world: [3000, 2200], par: 170,
+    name: 'CRITICAL MASS', type: 'maw', world: [3000, 2200], par: 170,
     brief: 'Its spikes kill on contact. Strip them off, then survive what is inside.',
     setup() {
       spawnAsts(6, 100, 2900);

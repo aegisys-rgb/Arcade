@@ -19,7 +19,7 @@ stick, left or right, and is remembered. Harder settings score more.
 Eight missions, then it loops harder: asteroid belt run, escape-pod rescue,
 pirate ambush, the Dreadnought (a mid-game boss), docking inside a spinning
 station, pod recovery around a black hole, Iron Storm (a mined asteroid run
-where some rocks split open to reveal gun turrets), and The Maw. Finishing a
+where some rocks split open to reveal gun turrets), and Critical Mass. Finishing a
 mission jumps the ship to hyperspace.
 
 The black hole (mission 6) pulls on everything: gently far out, harder the
@@ -30,7 +30,7 @@ pods, two drift in orbit, two hold position (one deep in the well), and two
 hold position inside a shield bubble: the gunner shoots the bubble down, then
 the pilot has 7 seconds to grab the pod before the bubble comes back.
 
-The Maw (mission 8) is a spiked fortress: touching a spike is instant death.
+Critical Mass (mission 8) is a spiked fortress: touching a spike is instant death.
 It launches yellow tractor drones that wrap round the ship and tow it into the
 spikes; while caught, every gunner shot hits the inside of the cage (about 10
 cannon shots or a torpedo and a few shots to break out), the engineer's pulse
