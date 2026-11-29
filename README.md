@@ -63,8 +63,8 @@ spikes; while caught, every gunner shot hits the inside of the cage (about 10
 cannon shots or a torpedo and a few shots to break out), the engineer's pulse
 cracks the cage to half strength and jams the tow for 2.5 seconds (it never
 breaks the cage alone, and it blows free-flying drones back), and the pilot can slow the tow by thrusting away or
-hold against it with boost. Shoot off all four spike banks and it splits open
-to reveal a black hole that hunts the ship; shoot into the hole to finish it.
+hold against it with boost. Shoot off all four spike banks and it collapses
+into a black hole that hunts the ship; shoot into the hole to finish it.
 
 To start at a later mission, push either stick up or down on the title screen
 before launching (it resets to mission 1 each time the game is opened). In a

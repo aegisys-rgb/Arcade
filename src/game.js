@@ -278,7 +278,6 @@
     m.phase = 2; m.openT = 0;
     for (const e of enemies.slice()) if (e.type === 'tractor') killEnemy(e, null);
     ship.captor = null;
-    toast = 'IT OPENS - THERE IS A BLACK HOLE INSIDE'; toastT = 3;
     shake = Math.max(shake, 20); Sfx.boom(1.5);
   }
   const MAW_MISSION = {
@@ -334,9 +333,16 @@
         if (m.banks.every((b) => b <= 0)) mawOpen(m);
       } else {
         m.openT += dt;
-        m.rot += 0.05 * dt;
+        // the fortress implodes: it spins up and its matter streams inward
+        m.rot += (m.openT < 1.2 ? 0.05 + m.openT * 4 : 0.05) * dt;
+        if (m.openT < 1.2 && parts.length < 650) for (let k = 0; k < 6; k++) {
+          const a = Math.random() * TAU, r = rand(120, 320);
+          parts.push({ x: m.x + Math.cos(a) * r, y: m.y + Math.sin(a) * r, vx: -Math.cos(a) * r * 2.2, vy: -Math.sin(a) * r * 2.2, life: 0.42, max: 0.42, color: pick([C.bad, '#ff8a3c', '#ffd29a']), size: 3 });
+        }
         if (m.openT > 1.2) {
-          if (!M.hole) M.hole = { x: m.x, y: m.y, R: 115, core: 32, spin: 0 };
+          if (!M.hole) { M.hole = { x: m.x, y: m.y, R: 20, core: 8, spin: 0 }; Sfx.boom(1.2); shake = Math.max(shake, 25); }
+          const g = clamp((m.openT - 1.2) / 0.9, 0, 1);
+          M.hole.R = lerp(20, 115, g); M.hole.core = lerp(8, 32, g);
           // hunts the ship, a little slower than it can fly
           const sp = 80 + 12 * diff();
           m.vx = lerp(m.vx, dx / d * sp, Math.min(1, dt * 0.8)); m.vy = lerp(m.vy, dy / d * sp, Math.min(1, dt * 0.8));
@@ -401,13 +407,20 @@
       return 'SHOOT INTO THE BLACK HOLE  ' + Math.max(0, Math.ceil(100 * m.hp / m.hpMax)) + '%';
     },
     nav: () => (M.maw && !M.maw.dead ? M.maw : null),
+    hud() {
+      const m = M.maw;
+      if (m && !m.dead && m.phase === 2 && m.openT < 5 && Math.floor(stateT * 4) % 2 === 0)
+        txt("WARNING: CRITICAL MASS EXCEEDED! IT'S A BLACK HOLE!", W / 2, 110, 26, C.bad);
+    },
     done: () => M.maw.dead,
   };
 
   function drawMaw(m) {
     ctx.save(); ctx.translate(m.x, m.y); ctx.rotate(m.rot);
     const B = MAW_B;
-    if (m.phase === 1) {
+    const shrink = m.phase === 2 ? clamp(1 - m.openT / 1.2, 0, 1) : 1;
+    if (shrink > 0) {
+      ctx.scale(shrink * shrink * (3 - 2 * shrink) + 0.02, shrink * shrink * (3 - 2 * shrink) + 0.02);
       ctx.fillStyle = '#1a0c16'; ctx.strokeStyle = C.bad; ctx.lineWidth = 4; ctx.lineJoin = 'round'; glow(C.bad, 18);
       ctx.fillRect(-B, -B, 2 * B, 2 * B); ctx.strokeRect(-B, -B, 2 * B, 2 * B); noGlow();
       ctx.strokeStyle = '#7a2a3a'; ctx.lineWidth = 2; ctx.setLineDash([10, 8]); ctx.strokeRect(-B + 18, -B + 18, 2 * B - 36, 2 * B - 36); ctx.setLineDash([]);
@@ -435,20 +448,6 @@
         }
         ctx.restore();
       }
-    } else {
-      // split open: four armour plates slide back, revealing the hole drawn underneath
-      const o = 40 * Math.min(1, m.openT / 1.2);
-      for (let i = 0; i < 4; i++) {
-        ctx.save(); ctx.rotate(i * Math.PI / 2);
-        ctx.fillStyle = '#1a0c16'; ctx.strokeStyle = m.coreFlash > 0 ? '#ffffff' : C.bad; ctx.lineWidth = 4; glow(C.bad, 14);
-        ctx.beginPath(); ctx.moveTo(B + o, -B - o); ctx.lineTo(B + o + 26, -B - o + 26); ctx.lineTo(B + o + 26, B + o - 26); ctx.lineTo(B + o, B + o); ctx.closePath(); ctx.fill(); ctx.stroke();
-        noGlow();
-        ctx.strokeStyle = '#7a2a3a'; ctx.lineWidth = 2;
-        for (const y of [-B * 0.6, 0, B * 0.6]) { ctx.beginPath(); ctx.moveTo(B + o + 26, y); ctx.quadraticCurveTo(B + o + 44, y + 10, B + o + 40, y + 24); ctx.stroke(); }
-        ctx.restore();
-      }
-      ctx.strokeStyle = C.bad; ctx.globalAlpha = 0.5; ctx.lineWidth = 2; ctx.setLineDash([10, 8]);
-      ctx.strokeRect(-B - o + 10, -B - o + 10, 2 * (B + o) - 20, 2 * (B + o) - 20); ctx.setLineDash([]); ctx.globalAlpha = 1;
     }
     ctx.restore();
     if (m.phase === 2) bar(m.x - 70, m.y - MAW_B - 80, 140, 9, m.hp / m.hpMax, C.bad);
@@ -1593,7 +1592,7 @@
     playerShot(ship.x + Math.cos(a) * 18, ship.y + Math.sin(a) * 18, a, 950, 1.5, 'gun', 0.7);
     Sfx.laser();
   }
-  function fireTorpedo(ax, ay, reloadMul) {
+  function fireTorpedo(ax, ay, reloadMul, seekTgt) {
     if (ship.torpCd > 0) return;
     ship.torpCd = TORP_RELOAD * reloadMul;
     if (shootCaptor(ax, ay, 8)) { stats.missiles++; Sfx.torpedo(); return; }
@@ -1601,7 +1600,7 @@
     // flies straight through the crosshair and keeps going until it hits something
     shots.push({
       x: ship.x + Math.cos(a) * 18, y: ship.y + Math.sin(a) * 18, vx: Math.cos(a) * TORP_SPEED, vy: Math.sin(a) * TORP_SPEED,
-      dmg: 8, by: 'gun', torp: true, life: 2.2, age: 0, seek: lockTarget(ax, ay),
+      dmg: 8, by: 'gun', torp: true, life: 2.2, age: 0, seek: seekTgt || lockTarget(ax, ay),
     });
     stats.shots++;
     Sfx.torpedo();
@@ -1636,16 +1635,33 @@
       else if (m.moved) { cross.x = m.ax * (W / innerWidth); cross.y = m.ay * (H / innerHeight); }
       fire = m.left; torp = m.right;
     } else {
-      // Auto-gunner. On missions where enemies must be destroyed (ambush, dreadnought) it fights at full
-      // speed so those missions don't drag; elsewhere it is slow, a stopgap rather than a substitute.
+      // Auto-gunner. On missions that are won by fighting (waves, escorts, bosses) it fights at full
+      // speed and works the objective; elsewhere it is slow, a stopgap rather than a substitute.
       const combat = ['battle', 'boss', 'maw', 'escort', 'moon', 'final'].includes(M.def.type);
-      let tgt = null, bd = combat ? 950 : 520, isEnemy = false;
+      let tgt = null, isEnemy = false, best = Infinity, valuable = false;
       const pri = M.def.autoTarget && M.def.autoTarget();
-      if (pri) { tgt = pri; isEnemy = true; bd = 0; }
-      for (const e of enemies) { if (e.dormant || e.hidden) continue; const d = dist(e, ship); if (d < bd && !(e.type === 'boss' && turretsAlive())) { bd = d; tgt = e; isEnemy = true; } }
-      if (!tgt) { bd = 190; for (const a of asts) { const d = dist(a, ship) - a.r; if (d < bd) { bd = d; tgt = a; } } }
-      if (!tgt && M.def.lockables) { bd = 950; for (const t of M.def.lockables()) { const d = dist(t, ship); if (d < bd) { bd = d; tgt = t; isEnemy = true; } } }
-      if (!tgt) { bd = 480; for (const p of pickups) { if (!(p.shield > 0)) continue; const d = dist(p, ship); if (d < bd) { bd = d; tgt = p; } } }
+      if (pri) { tgt = pri; isEnemy = true; valuable = true; }
+      else {
+        // Score every target: lower is better. Objective targets are preferred, missiles and anything
+        // about to hit the ship come first, and raiders closing on something we protect jump the queue.
+        const reach = combat ? 1300 : 520;
+        const objectives = M.def.lockables ? M.def.lockables() : [];
+        const consider = (t, score, val) => { if (score < best) { best = score; tgt = t; isEnemy = true; valuable = val; } };
+        for (const t of objectives) { const d = dist(t, ship); if (d < reach) consider(t, d * 0.6, true); }
+        for (const e of enemies) {
+          if (e.dormant || e.hidden || e.dead || (e.type === 'boss' && turretsAlive())) continue;
+          const d = dist(e, ship);
+          if (d > reach) continue;
+          let sc = d;
+          if (e.type === 'missile') sc *= 0.3;
+          else if (e.type === 'boss' || e.type === 'turret') sc *= 0.6;
+          if (d < 300 && e.type !== 'turret') sc *= 0.5; // close enough to hurt us
+          if (e.hunt && e.hunt !== ship && !e.hunt.dead) sc = Math.min(sc, dist(e, e.hunt) * 0.7); // closing on the armada or a base
+          consider(e, sc, e.type !== 'drone' && e.type !== 'missile');
+        }
+      }
+      if (!tgt) { let bd = 190; for (const a of asts) { const d = dist(a, ship) - a.r; if (d < bd) { bd = d; tgt = a; } } }
+      if (!tgt) { let bd = 480; for (const p of pickups) { if (!(p.shield > 0)) continue; const d = dist(p, ship); if (d < bd) { bd = d; tgt = p; } } }
       const lead = tgt ? dist(tgt, ship) / 950 : 0; // aim where the target will be
       // shots inherit 40% of the ship's velocity, so lead by the target's velocity relative to that
       const px = tgt ? tgt.x + (tgt.vx - ship.vx * 0.4) * lead : ship.x + Math.cos(ship.ang) * 150;
@@ -1660,18 +1676,22 @@
       if (cy > 0.001) r = Math.min(r, (H - 12 - sy) / cy); else if (cy < -0.001) r = Math.min(r, (12 - sy) / cy);
       r = Math.max(30, r);
       cross.x = sx + cx * r; cross.y = sy + cy * r;
-      const onTarget = !!tgt && Math.abs(angDiff(na, want)) < (combat ? 0.1 : 0.07);
-      fire = onTarget && ship.heat < (combat ? 0.9 : 0.7);
-      torp = onTarget && isEnemy;
+      const err = tgt ? Math.abs(angDiff(na, want)) : 9, td = tgt ? dist(tgt, ship) : 9999;
+      const onTarget = err < (combat ? 0.1 : 0.07);
+      // the cannon only reaches about 650px, so don't waste heat on anything further
+      fire = onTarget && td < 660 && ship.heat < (combat ? 0.9 : 0.7);
+      // torpedoes home and fly twice as far: use them freely in a fight, on anything worth the reload
+      torp = isEnemy && err < (combat ? 0.18 : 0.07) && td < 1250 && (valuable || (combat && td > 520) || ship.overheated);
       if (ship.captor) { fire = ship.heat < 0.9; torp = true; } // caught: shoot our way out
       rate = combat ? 1 : 0.4;
-      ship.autoTorpMul = combat ? 1.2 : 2.5;
+      ship.autoTorpMul = combat ? 1 : 2.5;
+      ship.autoTgt = isEnemy ? tgt : null; // the AI's torpedoes lock straight onto what it is shooting at
     }
     cross.x = clamp(cross.x, 8, W - 8); cross.y = clamp(cross.y, 8, H - 8);
     const ax = cross.x + cam.x, ay = cross.y + cam.y;
     ship.turretAng = Math.atan2(ay - ship.y, ax - ship.x);
     if (fire) fireCannon(ax, ay, rate);
-    if (torp) fireTorpedo(ax, ay, gunAuto ? ship.autoTorpMul : 1);
+    if (torp) fireTorpedo(ax, ay, gunAuto ? ship.autoTorpMul : 1, gunAuto && ship.autoTgt && !ship.autoTgt.dead ? ship.autoTgt : null);
   }
 
   // ENGINEER: shield arc, hull repair, and the emergency pulse.
