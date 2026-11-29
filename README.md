@@ -27,15 +27,21 @@ Twelve missions, then it loops harder:
 7. **Iron Storm** - mined asteroid run; some rocks split open into gun turrets.
 8. **Critical Mass** - spiked boss with tractor drones and a black hole inside.
 9. **Armada** - escort a shielded convoy across the map. Its forward gun kills
-   anything in a cone ahead, so raiders come in waves from the rear and flanks. The
+   anything in a cone ahead, so a steady stream of small raids comes from the
+   rear and flanks; raiders must close in before they can fire on it. The
    crew's weapons and ship pass harmlessly over it. If its shield and hull
    are worn away, the mission fails.
-10. **The Space Between** - asteroid run in the dark. The ship carries a small
-    bubble of light; blue arrows point to energy drops that widen it.
+10. **The Space Between** - asteroid run in the dark. Outside the ship's small
+    bubble of light everything is black except the stars; rocks show only by
+    blotting stars out. Blue arrows point to energy drops that widen the light.
 11. **Lunacy** - the ship is carried round a moon in a circular orbit; fly in
-    or out to change height. Four waves of raiders. Do not hit the surface.
+    or out to change height. Five waves of raiders bomb the five domed bases
+    on the surface, usually on the far side from the ship. Lose them all and
+    the mission fails; each surviving base is a bonus.
 12. **Planetfall** - final boss. A capital ship over Earth fires beams at the
-    planet (fly through one and it burns). Destroy its six cannons and
+    planet (fly through one and it burns), launches fighters and drones, and
+    has missile launchers that lock on to a ship that sits still for a moment.
+    Rocks drift and meteors fly through the battle. Destroy its six cannons and
     recover six pods; then fly into the hangar. The pilot holds B3 to lock
     on, the gunner fires a torpedo at the shield generator, the engineer fires
     the pulse. Then reach the safe zone and stop within 60 seconds before it
