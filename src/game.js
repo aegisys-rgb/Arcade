@@ -209,6 +209,10 @@
     dock: ['Slip the gap, BRAKE in the bay. B3 reels us in.', 'Clear the mines off our approach.', 'Shield the side the mines come from.'],
     hole: ['Stay out of the red ring. Only BOOST gets us out.', 'Pop the blue bubbles when we are close. They come back.', 'Shield the debris stream. Repair when it is calm.'],
     maw: ['Spikes kill instantly. Fight the tow, BOOST to hold.', 'Shoot the spike banks. Caught? Fire to break out.', 'Caught? Pulse cracks the cage. Gunner finishes it.'],
+    escort: ['Stay near the rear. The big gun covers the front.', 'Hunt what slips in behind. You cannot hurt the armada.', 'Watch our own shield - the armada has its own.'],
+    dark: ['Blue arrows lead to energy. More light, safer flying.', 'Hot meteors glow. Shoot what you can see.', 'Keep the shield facing the way we fly.'],
+    moon: ['The orbit carries us. Fly in or out to change height.', 'Raiders come from all sides. Use the moon as cover.', 'Never touch the surface. Pulse when they swarm.'],
+    final: ['Never fly through a firing beam. Get the pods.', 'Kill all six cannons, then cover the boarding.', 'Save the pulse for the generator room.'],
     boss: ['Circle it. Never stop moving.', 'Kill the 4 turrets, then the core.', 'Shield toward the dreadnought. Pulse the drones.'],
   };
   const HOLE_MISSION = {
@@ -474,6 +478,548 @@
     bar(ship.x - 30, ship.y + MAW_CAGE + 14, 60, 7, e.hp / e.maxHp, '#ffe14d');
   }
 
+  // ---------------------------------------------------------------- 9. ARMADA (escort)
+  // A convoy crosses the map inside a shield bubble. Its forward gun shreds anything in a cone ahead,
+  // so raiders come at its flanks and rear. The crew's own weapons pass harmlessly over it.
+  const ARMADA_GUN_CONE = 0.5, ARMADA_GUN_RANGE = 1100;
+  function hitConvoy(dmg) {
+    const c = M.convoy;
+    if (!c || c.dead) return;
+    dmg *= D().dmg; c.hitT = 0; c.flash = 0.15;
+    if (c.shield > 0) {
+      c.shield -= dmg;
+      if (c.shield <= 0) { c.shield = 0; toast = 'ARMADA SHIELD DOWN!'; toastT = 2.5; Sfx.shieldDown(); }
+    } else {
+      c.hull -= dmg;
+      addParts(c.x + rand(-140, 140), c.y + rand(-60, 60), 8, C.bad, 120, 0.4, 2.5);
+      if (c.hull <= 0) {
+        c.hull = 0; c.dead = true;
+        for (let i = 0; i < 8; i++) explode(c.x + rand(-200, 200), c.y + rand(-90, 90), 1.2, pick([C.bad, '#9fe8ff', '#ffffff']));
+        failMission('THE ARMADA WAS DESTROYED');
+      }
+    }
+  }
+  function inEllipse(x, y, cx, cy, rx, ry) { const u = (x - cx) / rx, v = (y - cy) / ry; return u * u + v * v < 1; }
+  const ARMADA_MISSION = {
+    name: 'ARMADA', type: 'escort', world: [9600, 2200], par: 150,
+    brief: 'Escort the armada across. Its big gun covers the front - guard its flanks and rear.',
+    setup() {
+      ship.x = 380; ship.y = 760;
+      const sh = Math.round(320 * (1 + 0.25 * diff()));
+      M.convoy = { x: 700, y: 1100, vx: 75, vy: 0, rx: 330, ry: 190, shield: sh, shieldMax: sh, hull: 160, hullMax: 160, hitT: 9, flash: 0, gunCd: 1, beams: [], t: 0, dead: false };
+      M.endX = 9000; M.spawnT = 3;
+    },
+    update(dt) {
+      const c = M.convoy;
+      if (c.dead) return;
+      c.t += dt;
+      c.x += c.vx * dt; c.y = 1100 + Math.sin(c.t * 0.25) * 140; c.vy = 140 * 0.25 * Math.cos(c.t * 0.25);
+      c.flash = Math.max(0, c.flash - dt);
+      c.hitT += dt;
+      if (c.shield <= 0 && c.hitT > 10) { c.shield = c.shieldMax * 0.25; toast = 'ARMADA SHIELD RESTORED'; toastT = 2; Sfx.shieldUp(); }
+      else if (c.shield > 0 && c.hitT > 4) c.shield = Math.min(c.shieldMax, c.shield + 4 * dt);
+      // the forward gun
+      c.gunCd -= dt;
+      for (const b of c.beams) b.life -= dt;
+      c.beams = c.beams.filter((b) => b.life > 0);
+      if (c.gunCd <= 0) {
+        const nx = c.x + 210, ny = c.y;
+        let best = null, bd = ARMADA_GUN_RANGE;
+        for (const e of enemies) {
+          if (e.dead || e.hidden) continue;
+          const ex = e.x - nx, ey = e.y - ny, d = Math.hypot(ex, ey);
+          if (ex > 0 && d < bd && Math.abs(Math.atan2(ey, ex)) < ARMADA_GUN_CONE) { bd = d; best = e; }
+        }
+        if (best) {
+          c.gunCd = 0.8; c.beams.push({ x1: nx, y1: ny, x2: best.x, y2: best.y, life: 0.25 });
+          damageEnemy(best, 40, 'armada'); Sfx.cannon(); shake = Math.max(shake, 3);
+        }
+      }
+      // raiders, mostly from behind and the flanks
+      M.spawnT -= dt;
+      const cap = Math.round((11 + 2 * diff()) * D().foes);
+      if (M.spawnT <= 0) {
+        M.spawnT = 4.5 - Math.min(1.5, diff() * 0.75);
+        if (enemies.length < cap) {
+          const group = ['drone', 'drone', 'drone', 'fighter', 'fighter'];
+          if (diff() > 0) group.push('fighter');
+          const base = Math.PI + rand(-1.3, 1.3);
+          for (const type of group) {
+            const a = base + rand(-0.3, 0.3), r = rand(850, 1050);
+            const x = clamp(c.x + Math.cos(a) * r, 40, world.w - 40), y = clamp(c.y + Math.sin(a) * r, 40, world.h - 40);
+            mkEnemy(type, x, y, Math.random() < 0.8 ? { hunt: c, keepOff: 430 } : {});
+          }
+        }
+      }
+      // kamikaze drones and anything that rams the bubble
+      for (const e of enemies) {
+        if (e.dead || e.hunt !== c) continue;
+        if (inEllipse(e.x, e.y, c.x, c.y, c.rx + e.r, c.ry + e.r)) {
+          if (e.type === 'drone') { hitConvoy(24); killEnemy(e, null); }
+          else { const a = Math.atan2(e.y - c.y, e.x - c.x); e.vx = Math.cos(a) * 220; e.vy = Math.sin(a) * 220; }
+        }
+      }
+    },
+    bulletHit(b) {
+      const c = M.convoy;
+      if (!c || c.dead) return false;
+      if (c.shield > 0 ? inEllipse(b.x, b.y, c.x, c.y, c.rx, c.ry) : inEllipse(b.x, b.y, c.x, c.y, c.rx * 0.62, c.ry * 0.5)) { hitConvoy(6); return true; }
+      return false;
+    },
+    objective: () => 'ESCORT THE ARMADA  ' + Math.round(100 * clamp((M.convoy.x - 700) / (M.endX - 700), 0, 1)) + '%',
+    nav: () => (dist(ship, M.convoy) > 500 ? M.convoy : null),
+    done: () => M.convoy.x >= M.endX,
+    hud() {
+      const c = M.convoy;
+      txt('ARMADA', W / 2 - 160, 78, 12, '#9fe8ff', 'right');
+      bar(W / 2 - 150, 71, 140, 12, c.shield / c.shieldMax, '#9fe8ff', 'SHIELD', c.shield <= 0);
+      bar(W / 2 + 10, 71, 140, 12, c.hull / c.hullMax, C.hull, 'HULL', c.hull < c.hullMax * 0.3);
+    },
+    drawBelow(vis) {
+      const c = M.convoy;
+      if (c.dead || !vis(c, 1200)) return;
+      ctx.save(); ctx.translate(c.x, c.y);
+      // the gun's field of fire
+      ctx.fillStyle = '#9fe8ff'; ctx.globalAlpha = 0.04;
+      ctx.beginPath(); ctx.moveTo(210, 0); ctx.arc(210, 0, ARMADA_GUN_RANGE, -ARMADA_GUN_CONE, ARMADA_GUN_CONE); ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1;
+      const ship2 = (x, y, L, Wd, main) => {
+        ctx.save(); ctx.translate(x, y);
+        ctx.fillStyle = '#0d2233'; ctx.strokeStyle = '#9fe8ff'; ctx.lineWidth = main ? 3 : 2; glow('#9fe8ff', 8);
+        ctx.beginPath(); ctx.moveTo(L / 2, 0); ctx.lineTo(L / 4, -Wd / 2); ctx.lineTo(-L / 2, -Wd / 2.4); ctx.lineTo(-L / 2 + 10, 0); ctx.lineTo(-L / 2, Wd / 2.4); ctx.lineTo(L / 4, Wd / 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+        noGlow();
+        ctx.fillStyle = '#ffd29a'; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(c.t * 20 + x);
+        ctx.fillRect(-L / 2 - 8, -Wd / 5, 8, Wd / 2.5); ctx.globalAlpha = 1;
+        if (main) {
+          ctx.strokeStyle = '#9fe8ff'; ctx.lineWidth = 2; ctx.strokeRect(-L / 6, -Wd / 4, L / 4, Wd / 2);
+          ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(L / 2 - 10, 0); ctx.lineTo(L / 2 + 50, 0); ctx.stroke();
+        }
+        ctx.restore();
+      };
+      ship2(0, 0, 320, 72, true);
+      for (const [x, y] of [[-170, -110], [-170, 110], [50, -125], [50, 125]]) ship2(x, y, 90, 26, false);
+      // shield bubble
+      if (c.shield > 0) {
+        const f = c.shield / c.shieldMax;
+        ctx.fillStyle = '#9fe8ff'; ctx.globalAlpha = 0.05 + 0.06 * f; ctx.beginPath(); ctx.ellipse(0, 0, c.rx, c.ry, 0, 0, TAU); ctx.fill();
+        ctx.strokeStyle = c.flash > 0 ? '#ffffff' : '#9fe8ff'; ctx.globalAlpha = 0.35 + 0.5 * f; ctx.lineWidth = 2 + 3 * f; glow('#9fe8ff', 16);
+        for (let i = 0; i < 10; i++) { const a = c.t * 0.3 + i * TAU / 10; ctx.beginPath(); ctx.ellipse(0, 0, c.rx, c.ry, 0, a, a + TAU / 10 - 0.08); ctx.stroke(); }
+        noGlow(); ctx.globalAlpha = 1;
+      }
+      ctx.restore();
+      ctx.lineCap = 'round';
+      for (const b of c.beams) {
+        ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = b.life * 4; ctx.lineWidth = 6; glow('#9fe8ff', 20);
+        ctx.beginPath(); ctx.moveTo(b.x1, b.y1); ctx.lineTo(b.x2, b.y2); ctx.stroke(); noGlow();
+      }
+      ctx.globalAlpha = 1;
+    },
+  };
+
+  // ---------------------------------------------------------------- 10. THE SPACE BETWEEN (dark)
+  // An asteroid run with the lights out. The ship carries a small bubble of light; blue energy drops
+  // (marked by blue arrows) widen it. Hot meteors, enemy fire and energy glow through the dark.
+  const LIGHT_START = 170, LIGHT_STEP = 55, LIGHT_MAX = 640;
+  const DARK_MISSION = {
+    name: 'THE SPACE BETWEEN', type: 'dark', world: [11000, 2000], par: 110, meteors: 2.2,
+    brief: 'An asteroid field with the lights out. Grab energy to widen the light - or run for the gate.',
+    setup() {
+      ship.y = 1000;
+      spawnAsts(260 + 30 * diff(), 500, 10600);
+      for (let i = 0; i < 6 + 2 * diff(); i++) mkEnemy('drone', rand(1500, 10200), rand(150, 1850), { dormant: true });
+      for (let i = 0; i < 3 + diff(); i++) mkEnemy('fighter', rand(3000, 10000), rand(200, 1800), { dormant: true });
+      M.gate = { x: 10700, y: 1000, r: 90 };
+      M.light = LIGHT_START; M.lightShown = LIGHT_START; M.lit = 0; M.drops = 0;
+      for (let x = 1100; x < 10200; x += rand(900, 1250)) {
+        const y = Math.random() < 0.5 ? rand(150, 650) : rand(1350, 1850); // off the straight line to the gate
+        mkPickup('light', x, y, 0.001, 0.001);
+        const p = pickups[pickups.length - 1]; p.anchor = true; p.vx = p.vy = 0; p.life = Infinity; M.drops++;
+      }
+    },
+    update(dt) { M.lightShown = lerp(M.lightShown, M.light, Math.min(1, dt * 3)); },
+    objective: () => 'REACH THE JUMP GATE   LIGHT ' + M.lit + '/' + M.drops,
+    nav: () => M.gate,
+    done: () => dist(ship, M.gate) < M.gate.r,
+    hud() {
+      for (const p of pickups) if (p.type === 'light' && dist(p, ship) < 3200) edgeArrow(p.x, p.y, '#5fb8ff', 10);
+    },
+    drawScreen() {
+      const sx = ship.x - cam.x, sy = ship.y - cam.y, r = M.lightShown, fade = clamp(1 - M.doneT * 1.5, 0, 1);
+      if (fade <= 0) return;
+      const g = ctx.createRadialGradient(sx, sy, r * 0.55, sx, sy, r);
+      g.addColorStop(0, 'rgba(0,0,6,0)'); g.addColorStop(1, 'rgba(0,0,6,' + (0.97 * fade) + ')');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      // things that glow on their own show through the dark
+      ctx.save(); ctx.translate(-cam.x, -cam.y);
+      ctx.globalAlpha = 0.55 * fade; ctx.strokeStyle = '#ffa46b'; ctx.lineWidth = 2;
+      for (const a of asts) {
+        if (!a.fast) continue;
+        ctx.beginPath(); ctx.arc(a.x, a.y, a.r * 0.9, 0, TAU); ctx.stroke();
+      }
+      ctx.globalAlpha = fade; ctx.fillStyle = '#ffd0c8'; glow(C.bad, 12);
+      for (const b of bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, 5, 0, TAU); ctx.fill(); }
+      ctx.fillStyle = C.bad; ctx.globalAlpha = 0.6 * fade;
+      for (const e of enemies) if (!e.dormant && !e.dead) { ctx.beginPath(); ctx.arc(e.x, e.y, 3, 0, TAU); ctx.fill(); } // engine glints
+      noGlow();
+      for (const p of pickups) {
+        if (p.type !== 'light') continue;
+        ctx.globalAlpha = fade; glow('#5fb8ff', 18); ctx.strokeStyle = '#5fb8ff'; ctx.lineWidth = 2.5;
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.t * 1.5);
+        ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(9, 0); ctx.lineTo(0, 13); ctx.lineTo(-9, 0); ctx.closePath(); ctx.stroke();
+        ctx.restore(); noGlow();
+      }
+      const gt = M.gate;
+      ctx.globalAlpha = 0.5 * fade; ctx.strokeStyle = C.hull; ctx.lineWidth = 3; glow(C.hull, 14);
+      ctx.beginPath(); ctx.arc(gt.x, gt.y, gt.r + 12, 0, TAU); ctx.stroke(); noGlow();
+      ctx.restore(); ctx.globalAlpha = 1;
+    },
+  };
+
+  // ---------------------------------------------------------------- 11. LUNACY (moon orbit)
+  // The ship is in a circular orbit that carries it round the moon. Flying in or out changes the
+  // orbit's height; it always stays round. Raiders attack in waves.
+  function moonDrift(o, dt) {
+    const m = M.moon, dx = o.x - m.x, dy = o.y - m.y, r = Math.hypot(dx, dy) || 1;
+    const v = 150 * Math.sqrt(600 / Math.max(r, m.R + 20)); // lower orbits go round faster
+    o.x += -dy / r * v * dt; o.y += dx / r * v * dt;
+  }
+  const MOON_MISSION = {
+    name: 'LUNACY', type: 'moon', world: [3600, 3600], par: 130,
+    brief: 'Hold orbit around the moon and break four waves of raiders.',
+    setup() {
+      M.moon = { x: 1800, y: 1800, R: 330, rot: 0, craters: [] };
+      for (let i = 0; i < 16; i++) { const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * 280; M.moon.craters.push({ x: Math.cos(a) * r, y: Math.sin(a) * r, r: rand(12, 46) }); }
+      ship.x = 1800 - 650; ship.y = 1800;
+      M.wave = 0; M.waves = 4; M.waveT = 3;
+      for (let i = 0; i < 24; i++) {
+        const a = Math.random() * TAU, r = rand(470, 1350);
+        const ast = mkAst(1800 + Math.cos(a) * r, 1800 + Math.sin(a) * r, Math.random() < 0.6 ? 0 : 1, 0, 0);
+        ast.moonOrbit = true; asts.push(ast);
+      }
+    },
+    update(dt) {
+      const m = M.moon;
+      m.rot += 0.02 * dt;
+      if (M.doneT === 0) moonDrift(ship, dt);
+      for (const a of asts) if (a.moonOrbit) moonDrift(a, dt);
+      for (const p of pickups) moonDrift(p, dt);
+      // the surface
+      const dx = ship.x - m.x, dy = ship.y - m.y, d = Math.hypot(dx, dy) || 1;
+      if (d < m.R + 16) {
+        const nx = dx / d, ny = dy / d, vn = ship.vx * nx + ship.vy * ny;
+        ship.x = m.x + nx * (m.R + 16); ship.y = m.y + ny * (m.R + 16);
+        if (vn < 0) { ship.vx -= nx * vn * 1.6; ship.vy -= ny * vn * 1.6; }
+        if (ship.inv <= 0) { hurt(15); addText(ship.x, ship.y - 40, 'SURFACE IMPACT', C.bad); }
+      }
+      for (const a of asts) if (!a.dead && dist(a, m) < m.R + a.r * 0.5) { a.dead = true; addParts(a.x, a.y, 10, C.rock, 80, 0.5, 2.5); }
+      for (const e of enemies) {
+        const ex = e.x - m.x, ey = e.y - m.y, ed = Math.hypot(ex, ey) || 1;
+        if (ed < m.R + e.r + 10) { e.x = m.x + ex / ed * (m.R + e.r + 10); e.y = m.y + ey / ed * (m.R + e.r + 10); }
+      }
+      // waves
+      if (enemies.length === 0 && M.wave < M.waves) {
+        M.waveT -= dt;
+        if (M.waveT <= 0) {
+          M.wave++; M.waveT = 3;
+          const f = Math.round((1 + M.wave + diff()) * D().foes), dr = Math.round((2 + M.wave + diff()) * D().foes);
+          const base = Math.random() * TAU;
+          for (let i = 0; i < f + dr; i++) {
+            const a = base + rand(-0.9, 0.9), r = rand(1450, 1700);
+            mkEnemy(i < f ? 'fighter' : 'drone', clamp(m.x + Math.cos(a) * r, 40, world.w - 40), clamp(m.y + Math.sin(a) * r, 40, world.h - 40));
+          }
+          toast = 'WAVE ' + M.wave + ' OF ' + M.waves; toastT = 2;
+        }
+      }
+    },
+    blocks: (x, y) => Math.hypot(x - M.moon.x, y - M.moon.y) < M.moon.R,
+    objective: () => (M.wave === 0 ? 'HOLD ORBIT...' : 'WAVE ' + M.wave + '/' + M.waves + '   HOSTILES ' + enemies.length),
+    nav: () => null,
+    done: () => M.wave >= M.waves && enemies.length === 0,
+    drawBelow(vis) {
+      const m = M.moon;
+      // a faint guide showing the orbit we are on
+      const r = dist(ship, m);
+      ctx.strokeStyle = C.pilot; ctx.globalAlpha = 0.12; ctx.lineWidth = 2; ctx.setLineDash([6, 14]);
+      ctx.beginPath(); ctx.arc(m.x, m.y, r, 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      if (!vis(m, m.R + 60)) return;
+      ctx.save(); ctx.translate(m.x, m.y);
+      const g = ctx.createRadialGradient(-m.R * 0.35, -m.R * 0.35, m.R * 0.1, 0, 0, m.R);
+      g.addColorStop(0, '#d9dde4'); g.addColorStop(0.6, '#8a909c'); g.addColorStop(1, '#3b404a');
+      ctx.fillStyle = g; glow('#c9d4e8', 30); ctx.beginPath(); ctx.arc(0, 0, m.R, 0, TAU); ctx.fill(); noGlow();
+      ctx.save(); ctx.beginPath(); ctx.arc(0, 0, m.R, 0, TAU); ctx.clip(); ctx.rotate(m.rot);
+      for (const c of m.craters) {
+        ctx.fillStyle = 'rgba(40,44,54,0.35)'; ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(230,235,245,0.25)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(c.x - 2, c.y - 2, c.r, Math.PI, Math.PI * 1.6); ctx.stroke();
+      }
+      ctx.restore();
+      ctx.restore();
+    },
+  };
+
+  // ---------------------------------------------------------------- 12. PLANETFALL (final boss)
+  // An enemy capital ship hangs along the top of the map over Earth, its six heavy cannons firing
+  // beams down at the planet. Kill the cannons and recover six pods, board the hangar, then the
+  // crew sabotage it step by step (pilot locks on, gunner hits the generator, engineer pulses)
+  // and race to the safe zone before it blows.
+  const PF_GONE = 2.4; // seconds into the finale when the capital ship breaks up
+  const PF = { W: 4800, H: 3000, hangarX: 2400, hangarHalf: 120, hangarTop: 190, bottom: 380, earthR: 7000, safe: { x: 430, y: 1750, r: 110 }, escape: 60 };
+  function pfEarthY(x) { const cx = PF.W / 2, cy = PF.H - 260 + PF.earthR; return cy - Math.sqrt(Math.max(0, PF.earthR * PF.earthR - (x - cx) * (x - cx))); }
+  function pfHullBottom(x) {
+    if (x < 300 || x > 4500) return -1e9;
+    if (M.gone) return -1e9;
+    let b = PF.bottom;
+    if (x < 800) b = lerp(130, PF.bottom, (x - 300) / 500);
+    else if (x > 4000) b = lerp(PF.bottom, 130, (x - 4000) / 500);
+    if (M.hangarOpen > 0.6 && Math.abs(x - PF.hangarX) < PF.hangarHalf) b = PF.hangarTop;
+    return b;
+  }
+  function pfInHangar(o) { return M.hangarOpen > 0.6 && Math.abs(o.x - PF.hangarX) < PF.hangarHalf - 12 && o.y > PF.hangarTop && o.y < PF.bottom + 20; }
+  const PLANETFALL_MISSION = {
+    name: 'PLANETFALL', type: 'final', world: [PF.W, PF.H], par: 300,
+    brief: 'A capital ship is burning Earth. Silence its cannons, save the pods, then blow it from inside.',
+    setup() {
+      ship.x = 300; ship.y = 1500;
+      M.cannons = [900, 1450, 2000, 2800, 3350, 3900].map((x, i) => ({ x, y: PF.bottom + 30, vx: 0, vy: 0, r: 26, hp: 30 + 10 * diff(), maxHp: 30 + 10 * diff(), dead: false, st: 'idle', t: 1.5 + i * 0.9, flash: 0 }));
+      M.gen = { x: PF.hangarX, y: PF.hangarTop + 26, vx: 0, vy: 0, r: 24, dead: false };
+      M.hangarOpen = 0; M.seq = 0; M.lockT = 0; M.locked = false; M.boomT = 0; M.blasts = []; M.safeT = 0; M.escT = PF.escape; M.gone = false; M.fxT = 0;
+      M.total = 6; M.rescued = 0; M.spawnT = 4;
+      for (const [x, y] of [[900, 1550], [1600, 2350], [2400, 1250], [3200, 2250], [3950, 1500], [4450, 2350]]) {
+        mkPickup('pod', x, y, 0.001, 0.001); const p = pickups[pickups.length - 1]; p.anchor = true; p.vx = p.vy = 0;
+      }
+    },
+    update(dt) {
+      const alive = M.cannons.filter((c) => !c.dead);
+      // cannons: idle, charge (a warning line), then a heavy beam straight down at the planet
+      for (const c of M.cannons) {
+        c.flash = Math.max(0, c.flash - dt);
+        if (c.dead || M.seq >= 4) continue;
+        c.t -= dt;
+        if (c.t <= 0) {
+          if (c.st === 'idle') { c.st = 'charge'; c.t = 1.4; }
+          else if (c.st === 'charge') { c.st = 'fire'; c.t = 1.3; Sfx.boom(0.4); }
+          else { c.st = 'idle'; c.t = rand(2.5, 4.5) * D().fire; }
+        }
+        if (c.st === 'fire' && Math.abs(ship.x - c.x) < 34 && ship.y > c.y && ship.y < pfEarthY(c.x)) {
+          if (ship.inv <= 0) { hurt(16); addText(ship.x, ship.y - 40, 'BEAM!', C.bad); }
+        }
+        if (c.st === 'fire') for (const p of pickups) if (Math.abs(p.x - c.x) < 30 && p.type !== 'pod') p.life = 0;
+      }
+      // fighters and drones launch from the hull
+      if (M.seq < 4) {
+        M.spawnT -= dt;
+        if (M.spawnT <= 0) {
+          M.spawnT = 4.5 - Math.min(1.5, diff() * 0.5);
+          if (enemies.length < Math.round((5 + diff()) * D().foes)) mkEnemy(Math.random() < 0.45 ? 'fighter' : 'drone', rand(800, 4000), PF.bottom + 40, { vy: 120 });
+        }
+      }
+      // the hull, the hangar and the planet are solid
+      const hb = pfHullBottom(ship.x);
+      if (ship.y - 16 < hb) {
+        ship.y = hb + 16; if (ship.vy < 0) ship.vy = -ship.vy * 0.4 + 40;
+        if (ship.inv <= 0 && !pfInHangar(ship)) { hurt(6); addParts(ship.x, ship.y - 16, 6, C.white, 100, 0.3, 2); }
+      }
+      if (M.hangarOpen > 0.6 && ship.y < PF.bottom && Math.abs(ship.x - PF.hangarX) > PF.hangarHalf - 16 && Math.abs(ship.x - PF.hangarX) < PF.hangarHalf + 30) {
+        ship.x = PF.hangarX + Math.sign(ship.x - PF.hangarX) * (PF.hangarHalf - 16); ship.vx *= -0.3;
+      }
+      const ey = pfEarthY(ship.x);
+      if (ship.y + 16 > ey) {
+        ship.y = ey - 16; if (ship.vy > 0) ship.vy = -ship.vy * 0.5 - 60;
+        if (ship.inv <= 0) { hurt(8); addText(ship.x, ship.y - 40, 'ATMOSPHERE!', C.bad); }
+      }
+      for (const e of enemies) { const eb = pfHullBottom(e.x); if (e.y < eb + e.r) e.y = eb + e.r; const eey = pfEarthY(e.x); if (e.y > eey - e.r) e.y = eey - e.r; }
+      // the boarding sequence
+      if (alive.length === 0 && M.seq < 4) M.hangarOpen = Math.min(1, M.hangarOpen + dt / 1.5);
+      const inside = pfInHangar(ship);
+      if (M.seq === 0 && inside && M.rescued >= M.total) { M.seq = 1; Sfx.ui(); }
+      if (M.seq >= 1 && M.seq <= 3) {
+        M.locked = inside && ship.field;
+        if (M.locked) {
+          ship.x = lerp(ship.x, PF.hangarX, Math.min(1, dt * 4)); ship.y = lerp(ship.y, PF.hangarTop + 110, Math.min(1, dt * 4));
+          ship.vx *= Math.exp(-6 * dt); ship.vy *= Math.exp(-6 * dt);
+          ship.ang = turnTo(ship.ang, -Math.PI / 2, 4 * dt);
+        }
+        if (M.seq === 1 && M.locked) { M.lockT += dt; if (M.lockT > 1.2) { M.seq = 2; Sfx.ui(); } }
+      }
+      if (M.seq === 4) {
+        M.escT -= dt;
+        M.fxT -= dt;
+        if (M.fxT <= 0) {
+          M.fxT = 0.18;
+          explode(rand(400, 4400), rand(40, PF.bottom), rand(0.4, 1.1), pick([C.bad, C.eng, '#ffffff']));
+          if (Math.random() < 0.5) { const a = mkAst(rand(600, 4200), PF.bottom + 30, Math.random() < 0.6 ? 0 : 1, rand(-40, 40), rand(120, 220)); a.fast = true; asts.push(a); }
+        }
+        const sz = PF.safe, inZone = dist(ship, sz) < sz.r, slow = Math.hypot(ship.vx, ship.vy) < 70;
+        if (inZone && slow) M.safeT += dt; else M.safeT = Math.max(0, M.safeT - dt * 2);
+        if (M.safeT > 1.5) { M.seq = 5; M.boomT = 0; Sfx.fanfare(); }
+        else if (M.escT <= 0) { ship.inv = 0; hurt(1000); M.failText = 'CAUGHT IN THE BLAST'; }
+      }
+      if (M.seq === 5) {
+        M.boomT += dt;
+        M.fxT -= dt;
+        // the camera pans up first, then chain explosions run along the hull, then it goes
+        if (M.fxT <= 0 && M.boomT > 0.8 && M.boomT < PF_GONE) {
+          M.fxT = 0.09;
+          const x = clamp(cam.x + rand(0, W), 320, 4480), y = rand(30, PF.bottom - 20);
+          explode(x, y, rand(0.6, 1.4), pick([C.bad, C.eng, '#ffffff', '#ff8a3c']));
+          M.blasts.push({ x, y, r: rand(50, 150), life: 0.6, max: 0.6 });
+        }
+        for (const bl of M.blasts) bl.life -= dt;
+        M.blasts = M.blasts.filter((bl) => bl.life > 0);
+        if (M.boomT > PF_GONE && !M.gone) {
+          M.gone = true; shake = 40; Sfx.boom(2); Sfx.boom(1.5);
+          for (let i = 0; i < 14; i++) M.blasts.push({ x: clamp(cam.x + rand(0, W), 300, 4500), y: rand(0, PF.bottom), r: rand(160, 320), life: 1.1, max: 1.1 });
+          parts.length = 0;
+          for (let i = 0; i < 650; i++) parts.push({ x: clamp(cam.x + rand(-200, W + 200), 300, 4500), y: rand(0, PF.bottom), vx: rand(-260, 260), vy: rand(-80, 320), life: rand(1, 2.5), max: 2.5, color: pick(['#7d8aa3', '#b8c7dd', C.eng, '#ffffff']), size: rand(2, 6) });
+        }
+      }
+    },
+    shotHit(s) {
+      if (M.seq === 2 && Math.hypot(s.x - M.gen.x, s.y - M.gen.y) < M.gen.r + 6) {
+        if (s.torp) {
+          M.seq = 3; M.gen.dead = true; ship.pulse = 0;
+          explode(M.gen.x, M.gen.y, 1, '#9fe8ff');
+          toast = 'GENERATOR DOWN - PULSE RECHARGED'; toastT = 2.5;
+        } else addParts(s.x, s.y, 4, '#9fe8ff', 100, 0.3, 2);
+        return M.gen;
+      }
+      for (const c of M.cannons) {
+        if (c.dead || Math.hypot(s.x - c.x, s.y - c.y) > c.r + 4) continue;
+        c.hp -= s.dmg; c.flash = 0.08;
+        if (c.hp <= 0) { c.dead = true; explode(c.x, c.y, 1, C.bad); addScore(1500 * (1 + G.loop), c.x, c.y + 40); }
+        return c;
+      }
+      return false;
+    },
+    blocks: (x, y) => y < pfHullBottom(x) - 6 || y > pfEarthY(x),
+    pulse() {
+      for (const c of M.cannons) if (!c.dead && dist(c, ship) < PULSE_R + c.r) { c.hp -= 12; c.flash = 0.15; if (c.hp <= 0) { c.dead = true; explode(c.x, c.y, 1, C.bad); addScore(1500 * (1 + G.loop), c.x, c.y + 40); } }
+      if (M.seq === 3) {
+        M.seq = 4; M.locked = false; M.escT = PF.escape;
+        for (const e of enemies.slice()) killEnemy(e, null);
+        bullets.length = 0;
+        toast = 'REACTOR CRITICAL - GET OUT!'; toastT = 3; shake = 25; Sfx.boom(1.5);
+        ship.vy = 160;
+      }
+    },
+    lockables: () => (M.seq === 2 ? [M.gen] : M.cannons.filter((c) => !c.dead)),
+    autoTarget: () => (M.seq === 2 && M.locked ? M.gen : null),
+    wantPulse: () => M.seq === 3,
+    objective: () => {
+      const left = M.cannons.filter((c) => !c.dead).length;
+      if (M.seq === 0) {
+        if (left || M.rescued < M.total) return 'CANNONS ' + (6 - left) + '/6   PODS ' + M.rescued + '/' + M.total;
+        return 'HANGAR OPEN - FLY INSIDE';
+      }
+      if (M.seq <= 3) return 'SABOTAGE THE SHIP';
+      if (M.seq === 4) return 'REACH THE SAFE ZONE AND STOP   0:' + String(Math.max(0, Math.ceil(M.escT))).padStart(2, '0');
+      return 'GET CLEAR...';
+    },
+    nav: () => {
+      if (M.seq === 4) return PF.safe;
+      let best = null, bd = 1e9;
+      for (const p of pickups) if (p.type === 'pod') { const d = dist(p, ship); if (d < bd) { bd = d; best = p; } }
+      if (best) return best;
+      for (const c of M.cannons) if (!c.dead) { const d = dist(c, ship); if (d < bd) { bd = d; best = c; } }
+      if (best) return best;
+      return M.seq < 4 ? { x: PF.hangarX, y: PF.hangarTop + 110 } : null;
+    },
+    done: () => M.seq === 5 && M.boomT > PF_GONE + 2.8,
+    camera: () => (M.seq === 5 ? { x: PF.hangarX, y: 380 } : null),
+    drawAbove() {
+      for (const bl of M.blasts || []) {
+        const k = bl.life / bl.max, r = bl.r * (1.15 - k * 0.5);
+        const g = ctx.createRadialGradient(bl.x, bl.y, 0, bl.x, bl.y, r);
+        g.addColorStop(0, 'rgba(255,255,240,' + k + ')'); g.addColorStop(0.4, 'rgba(255,190,90,' + 0.8 * k + ')'); g.addColorStop(1, 'rgba(255,80,40,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(bl.x, bl.y, r, 0, TAU); ctx.fill();
+      }
+    },
+    drawScreen() {
+      if (M.seq !== 5 || M.boomT < PF_GONE) return;
+      const k = clamp(1 - (M.boomT - PF_GONE) / 0.7, 0, 1); // white-out as it blows
+      ctx.fillStyle = '#ffffff'; ctx.globalAlpha = k * 0.9; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+    },
+    hud() {
+      let msg = null, col = C.white;
+      if (M.seq === 0 && M.hangarOpen > 0.6 && M.rescued < M.total) { msg = 'RECOVER ALL ' + M.total + ' PODS, THEN BOARD THE HANGAR'; col = C.hull; }
+      else if (M.seq === 1) { msg = 'PILOT: HOLD B3 TO LOCK THE SHIP IN'; col = C.pilot; }
+      else if (M.seq === 2) { msg = M.locked ? 'GUNNER: FIRE A MISSILE AT THE SHIELD GENERATOR' : 'PILOT: HOLD THE LOCK (B3)!'; col = M.locked ? C.gun : C.pilot; }
+      else if (M.seq === 3) { msg = M.locked ? 'ENGINEER: FIRE THE PULSE!' : 'PILOT: HOLD THE LOCK (B3)!'; col = M.locked ? C.eng : C.pilot; }
+      else if (M.seq === 4) { msg = dist(ship, PF.safe) < PF.safe.r ? 'NOW STOP!' : 'GET TO THE SAFE ZONE!'; col = C.bad; }
+      if (msg) txt(msg, W / 2, 92, 24, col, 'center', Math.floor(stateT * 3) % 2 ? 1 : 0.65);
+    },
+    drawBelow(vis) {
+      // Earth along the bottom edge
+      const cx = PF.W / 2, cy = PF.H - 260 + PF.earthR;
+      if (cam.y + H > PF.H - 700) {
+        const g = ctx.createRadialGradient(cx - 900, cy - PF.earthR + 200, 200, cx, cy - PF.earthR + 1600, 2600);
+        g.addColorStop(0, '#3fa0ff'); g.addColorStop(0.5, '#1d5fb0'); g.addColorStop(1, '#0a1f45');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, PF.earthR, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(150,210,255,0.7)'; ctx.lineWidth = 6; glow('#7cc8ff', 30);
+        ctx.beginPath(); ctx.arc(cx, cy, PF.earthR + 4, 0, TAU); ctx.stroke(); noGlow();
+        ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 14; ctx.lineCap = 'round';
+        for (let i = 0; i < 9; i++) { const a = -Math.PI / 2 + (i - 4) * 0.045 + Math.sin(stateT * 0.05 + i) * 0.004; ctx.beginPath(); ctx.arc(cx, cy, PF.earthR - 50 - (i % 3) * 45, a, a + 0.025); ctx.stroke(); }
+      }
+      // safe zone during the escape
+      if (M.seq >= 4) {
+        const sz = PF.safe;
+        ctx.strokeStyle = C.hull; ctx.lineWidth = 3; ctx.setLineDash([14, 10]); ctx.lineDashOffset = -stateT * 30; glow(C.hull, 14);
+        ctx.beginPath(); ctx.arc(sz.x, sz.y, sz.r, 0, TAU); ctx.stroke(); ctx.setLineDash([]); noGlow();
+        if (M.safeT > 0) { ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(sz.x, sz.y, sz.r, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(M.safeT / 1.5, 0, 1)); ctx.stroke(); }
+        txt('SAFE ZONE', sz.x, sz.y - sz.r - 18, 14, C.hull);
+      }
+      // cannon beams
+      for (const c of M.cannons) {
+        if (c.dead || M.seq >= 4 || c.st === 'idle') continue;
+        const y2 = pfEarthY(c.x);
+        if (c.st === 'charge') {
+          ctx.strokeStyle = C.bad; ctx.globalAlpha = 0.35 + 0.35 * Math.sin(stateT * 40); ctx.lineWidth = 2; ctx.setLineDash([10, 12]);
+          ctx.beginPath(); ctx.moveTo(c.x, c.y + 20); ctx.lineTo(c.x, y2); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+        } else {
+          ctx.fillStyle = 'rgba(255,90,79,0.25)'; ctx.fillRect(c.x - 34, c.y, 68, y2 - c.y);
+          glow('#ff8a7a', 30); ctx.fillStyle = '#ffd6cf'; ctx.fillRect(c.x - 12 + Math.sin(stateT * 60) * 2, c.y, 24, y2 - c.y); noGlow();
+          addParts(c.x + rand(-30, 30), y2, 1, '#ffd29a', 160, 0.4, 3);
+        }
+      }
+      if (M.gone) return;
+      // the capital ship (its own design: a long armoured carrier with stepped decks)
+      ctx.save();
+      ctx.fillStyle = '#161d2b'; ctx.strokeStyle = '#7d8aa3'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(300, -60); ctx.lineTo(300, 130);
+      const xs = [];
+      for (let x = 300; x <= 4500; x += 50) xs.push(x);
+      for (const e of [-1, 1]) for (const d of [-0.5, 0.5]) xs.push(PF.hangarX + e * PF.hangarHalf + d); // square hangar corners
+      xs.sort((a, b) => a - b);
+      for (const x of xs) { const b = pfHullBottom(x); if (b > -1e8) ctx.lineTo(x, b); }
+      ctx.lineTo(4500, 130); ctx.lineTo(4500, -60); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#2c374d'; ctx.lineWidth = 2;
+      for (let x = 400; x < 4400; x += 160) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, Math.max(0, Math.min(PF.bottom, pfHullBottom(x)) - 30)); ctx.stroke(); }
+      for (const y of [90, 200, 300]) { ctx.beginPath(); ctx.moveTo(700, y); ctx.lineTo(4100, y); ctx.stroke(); }
+      ctx.fillStyle = '#212b3f'; ctx.strokeStyle = '#8f9cb5';
+      for (const [x, w, h] of [[1150, 380, 150], [2950, 460, 170], [1900, 220, 110], [3700, 260, 120]]) { ctx.fillRect(x, 20, w, h); ctx.strokeRect(x, 20, w, h); }
+      for (let i = 0; i < 26; i++) { const x = 500 + i * 150, on = Math.floor(stateT * 2 + i) % 3 === 0; ctx.fillStyle = on ? C.bad : '#4a2030'; ctx.fillRect(x, PF.bottom - 22, 8, 8); }
+      // hangar
+      const o = M.hangarOpen, hx = PF.hangarX, hh = PF.hangarHalf;
+      ctx.fillStyle = '#05070c'; ctx.fillRect(hx - hh, PF.hangarTop, hh * 2, PF.bottom - PF.hangarTop);
+      ctx.strokeStyle = C.eng; ctx.lineWidth = 3; ctx.setLineDash([10, 8]); ctx.strokeRect(hx - hh, PF.hangarTop, hh * 2, PF.bottom - PF.hangarTop); ctx.setLineDash([]);
+      ctx.fillStyle = '#2a3346'; ctx.strokeStyle = '#8f9cb5';
+      ctx.fillRect(hx - hh - o * hh, PF.bottom - 26, hh, 26); ctx.strokeRect(hx - hh - o * hh, PF.bottom - 26, hh, 26);
+      ctx.fillRect(hx + o * hh, PF.bottom - 26, hh, 26); ctx.strokeRect(hx + o * hh, PF.bottom - 26, hh, 26);
+      if (o > 0.6 && !M.gen.dead) {
+        const g = M.gen; glow('#9fe8ff', 24); ctx.fillStyle = '#9fe8ff'; ctx.beginPath(); ctx.arc(g.x, g.y, 12 + Math.sin(stateT * 8) * 2, 0, TAU); ctx.fill();
+        ctx.strokeStyle = '#9fe8ff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(g.x, g.y, g.r, stateT * 3, stateT * 3 + 4.5); ctx.stroke(); noGlow();
+      }
+      // cannons
+      for (const c of M.cannons) {
+        if (c.dead) { ctx.fillStyle = '#3a2a2a'; ctx.beginPath(); ctx.arc(c.x, PF.bottom + 6, 14, 0, Math.PI); ctx.fill(); continue; }
+        ctx.fillStyle = c.flash > 0 ? '#ffffff' : '#3a1218'; ctx.strokeStyle = C.bad; ctx.lineWidth = 3; glow(C.bad, c.st === 'charge' ? 24 : 10);
+        ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, TAU); ctx.fill(); ctx.stroke();
+        ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(c.x, c.y + 40); ctx.stroke(); noGlow();
+        bar(c.x - 26, c.y - c.r - 14, 52, 6, c.hp / c.maxHp, C.bad);
+      }
+      ctx.restore();
+    },
+  };
+
   const MISSIONS = [
     {
       name: 'THE BELT', type: 'run', world: [12000, 1800], par: 80, meteors: 2,
@@ -602,6 +1148,10 @@
       done: () => dist(ship, M.gate) < M.gate.r,
     },
     MAW_MISSION,
+    ARMADA_MISSION,
+    DARK_MISSION,
+    MOON_MISSION,
+    PLANETFALL_MISSION,
   ];
 
   // ---------------------------------------------------------------- game flow
@@ -634,6 +1184,10 @@
     setState('briefing');
   }
   function setState(s) { state = s; stateT = 0; }
+  function failMission(text) {
+    if (state !== 'play') return;
+    M.failText = text; Sfx.lose(); setState('gameover');
+  }
   function finishMission() {
     const def = M.def;
     const clear = Math.round(1000 * (G.mi + 1) * (1 + G.loop) * D().score);
@@ -720,10 +1274,11 @@
     e.hp -= dmg; e.flash = 0.1;
     if (e.hp <= 0) killEnemy(e, by);
   }
-  function enemyFire(e, speedMul, angOff) {
+  function enemyFire(e, speedMul, angOff, tgt) {
+    const T = tgt || ship;
     const sp = (330 + 25 * diff()) * (speedMul || 1);
-    const d = dist(e, ship), lead = (d / sp) * 0.6;
-    let a = Math.atan2(ship.y + ship.vy * lead - e.y, ship.x + ship.vx * lead - e.x);
+    const d = dist(e, T), lead = (d / sp) * 0.6;
+    let a = Math.atan2(T.y + (T.vy || 0) * lead - e.y, T.x + (T.vx || 0) * lead - e.x);
     if (angOff !== undefined) a = angOff;
     bullets.push({ x: e.x + Math.cos(a) * e.r, y: e.y + Math.sin(a) * e.r, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 3.2 });
   }
@@ -897,8 +1452,10 @@
     } else {
       // Auto-gunner. On missions where enemies must be destroyed (ambush, dreadnought) it fights at full
       // speed so those missions don't drag; elsewhere it is slow, a stopgap rather than a substitute.
-      const combat = M.def.type === 'battle' || M.def.type === 'boss' || M.def.type === 'maw';
+      const combat = ['battle', 'boss', 'maw', 'escort', 'moon', 'final'].includes(M.def.type);
       let tgt = null, bd = combat ? 950 : 520, isEnemy = false;
+      const pri = M.def.autoTarget && M.def.autoTarget();
+      if (pri) { tgt = pri; isEnemy = true; bd = 0; }
       for (const e of enemies) { if (e.dormant || e.hidden) continue; const d = dist(e, ship); if (d < bd && !(e.type === 'boss' && turretsAlive())) { bd = d; tgt = e; isEnemy = true; } }
       if (!tgt) { bd = 190; for (const a of asts) { const d = dist(a, ship) - a.r; if (d < bd) { bd = d; tgt = a; } } }
       if (!tgt && M.def.lockables) { bd = 950; for (const t of M.def.lockables()) { const d = dist(t, ship); if (d < bd) { bd = d; tgt = t; isEnemy = true; } } }
@@ -981,6 +1538,7 @@
       const a = nearestThreatAngle();
       // Deliberately sluggish: it never repairs or fires the pulse, and it turns too slowly to cover two threats.
       if (a !== null) ship.shieldAng = turnTo(ship.shieldAng, a, 1.6 * dt);
+      if (M.def.wantPulse && M.def.wantPulse()) firePulse(); // a step that cannot be finished without it
     }
     if (ship.repairing && ship.shield > 4 && ship.hull < 100 && ship.shieldOn) {
       ship.shield -= 14 * dt;
@@ -1033,6 +1591,8 @@
       e.flash -= dt; e.t += dt;
       if (e.dormant) { if (dist(e, ship) < 760) e.dormant = false; else continue; }
       const dx = ship.x - e.x, dy = ship.y - e.y, d = Math.hypot(dx, dy) || 1, a = Math.atan2(dy, dx);
+      const H = e.hunt && !e.hunt.dead && d > 280 ? e.hunt : ship;
+      const hx = H.x - e.x, hy = H.y - e.y, hd = Math.hypot(hx, hy) || 1, ha = Math.atan2(hy, hx);
       if (e.type === 'turret') {
         const b = e.parent;
         e.x = b.x + Math.cos(b.rot + e.off) * 92; e.y = b.y + Math.sin(b.rot + e.off) * 92;
@@ -1045,17 +1605,17 @@
       if (e.stun > 0 && e.type !== 'tractor') {
         e.stun -= dt; const k = Math.exp(-3 * dt); e.vx *= k; e.vy *= k;
       } else if (e.type === 'drone') {
-        e.vx += Math.cos(a) * 380 * dt; e.vy += Math.sin(a) * 380 * dt; e.ang = a;
+        e.vx += Math.cos(ha) * 380 * dt; e.vy += Math.sin(ha) * 380 * dt; e.ang = ha;
         const sp = Math.hypot(e.vx, e.vy), mx = 250 + 20 * diff();
         if (sp > mx) { e.vx *= mx / sp; e.vy *= mx / sp; }
       } else if (e.type === 'fighter') {
-        const want = 330, radial = clamp((d - want) / want, -1, 1) * 1.6;
-        e.vx += (Math.cos(a) * radial + Math.cos(a + Math.PI / 2) * e.side) * 240 * dt;
-        e.vy += (Math.sin(a) * radial + Math.sin(a + Math.PI / 2) * e.side) * 240 * dt;
+        const want = H === ship ? 330 : (e.keepOff || 330), radial = clamp((hd - want) / want, -1, 1) * 1.6;
+        e.vx += (Math.cos(ha) * radial + Math.cos(ha + Math.PI / 2) * e.side) * 240 * dt;
+        e.vy += (Math.sin(ha) * radial + Math.sin(ha + Math.PI / 2) * e.side) * 240 * dt;
         const sp = Math.hypot(e.vx, e.vy), mx = 200 + 15 * diff();
         if (sp > mx) { e.vx *= mx / sp; e.vy *= mx / sp; }
-        e.ang = a; e.cd -= dt;
-        if (e.cd <= 0 && d < 640) { enemyFire(e); e.cd = 1.3 * D().fire / (1 + 0.2 * diff()) + rand(0, 0.6); }
+        e.ang = ha; e.cd -= dt;
+        if (e.cd <= 0 && hd < 640) { enemyFire(e, undefined, undefined, H); e.cd = 1.3 * D().fire / (1 + 0.2 * diff()) + rand(0, 0.6); }
       } else if (e.type === 'mimic') {
         e.rot += e.spin * dt * (e.hidden ? 1 : 0.2);
         if (e.hidden) {
@@ -1163,6 +1723,7 @@
       b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
       if (b.life <= 0) continue;
       if (M.station && ringHit(b.x, b.y, 4)) { b.life = 0; addParts(b.x, b.y, 3, C.bad, 80, 0.25, 2); continue; }
+      if ((M.def.blocks && M.def.blocks(b.x, b.y)) || (M.def.bulletHit && M.def.bulletHit(b))) { b.life = 0; addParts(b.x, b.y, 3, C.bad, 80, 0.25, 2); continue; }
       const d = dist(b, ship);
       if (d < 46 && shieldBlocks(Math.atan2(b.y - ship.y, b.x - ship.x))) {
         b.life = 0; absorb(6); addParts(b.x, b.y, 6, C.eng, 140, 0.3, 2.5);
@@ -1188,7 +1749,8 @@
         if (p.shield <= 0) { p.shield = 0; p.reboot = 0; explode(p.x, p.y, 0.35, '#8fd8ff'); addText(p.x, p.y - 44, 'BUBBLE DOWN - GRAB IT!', C.hull); }
         break;
       }
-      if (!hit && M.def.shotHit && M.def.shotHit(s)) hit = M.maw;
+      if (!hit && M.def.shotHit) { const h = M.def.shotHit(s); if (h) hit = h === true ? (M.maw || s) : h; }
+      if (!hit && M.def.blocks && M.def.blocks(s.x, s.y)) { s.life = 0; if (s.torp) detonate(s, null); else addParts(s.x, s.y, 3, C.white, 80, 0.2, 2); continue; }
       if (hit && s.torp) { detonate(s, hit); stats.missiles++; }
       if (hit) { s.life = 0; stats.hits++; addParts(s.x, s.y, 4, s.by === 'gun' ? C.gun : C.pilot, 120, 0.25, 2); }
     }
@@ -1225,6 +1787,7 @@
         if (p.type === 'cell') { ship.shield = Math.min(100, ship.shield + 40); ship.boost = 1; addText(p.x, p.y, 'ENERGY', C.eng); }
         else if (p.type === 'repair') { ship.hull = Math.min(100, ship.hull + 25); addText(p.x, p.y, 'HULL +25', C.hull); }
         else if (p.type === 'crystal') addScore(150, p.x, p.y);
+        else if (p.type === 'light') { M.light = Math.min(LIGHT_MAX, M.light + LIGHT_STEP); M.lit++; addText(p.x, p.y, 'LIGHT +', '#5fb8ff'); }
         else if (p.type === 'pod') { M.rescued++; stats.pods++; addScore(500, p.x, p.y); addText(p.x, p.y - 22, 'POD ABOARD', C.hull); }
       }
     }
@@ -1327,6 +1890,10 @@
     if (M.doneT > 0) {
       // during the jump the camera rides with the ship, even past the edge of the map
       cam.x = lerp(cam.x, ship.x - W / 2, Math.min(1, dt * 8)); cam.y = lerp(cam.y, ship.y - H / 2, Math.min(1, dt * 8));
+    } else if (M.def.camera && M.def.camera()) {
+      const c = M.def.camera();
+      cam.x = clamp(lerp(cam.x, c.x - W / 2, Math.min(1, dt * 2)), -60, world.w - W + 60);
+      cam.y = clamp(lerp(cam.y, c.y - H / 2, Math.min(1, dt * 2)), -90, world.h - H + 130);
     } else {
       const tx = ship.x + ship.vx * 0.35 - W / 2, ty = ship.y + ship.vy * 0.35 - H / 2;
       // The view may overscroll the world edge a little so the HUD never hides the ship.
@@ -1484,6 +2051,7 @@
 
     if (M.hole && vis(M.hole, 900)) drawHole(M.hole);
     if (M.maw && !M.maw.dead && vis(M.maw, 260)) drawMaw(M.maw);
+    if (M.def.drawBelow) M.def.drawBelow(vis);
     if (M.gate && vis(M.gate, 150)) {
       const g = M.gate;
       ctx.save(); ctx.translate(g.x, g.y);
@@ -1538,7 +2106,7 @@
     // pickups
     for (const p of pickups) {
       if (!vis(p, 30)) continue;
-      const col = { cell: C.eng, repair: C.hull, crystal: C.pilot, pod: C.white }[p.type];
+      const col = { cell: C.eng, repair: C.hull, crystal: C.pilot, pod: C.white, light: '#5fb8ff' }[p.type];
       if (p.life < 4 && Math.floor(p.life * 6) % 2) continue;
       ctx.save(); ctx.translate(p.x, p.y);
       glow(col, 12); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2;
@@ -1546,7 +2114,7 @@
         ctx.rotate(p.t * 0.6);
         ctx.fillStyle = '#18222e'; ctx.beginPath(); ctx.ellipse(0, 0, 16, 10, 0, 0, TAU); ctx.fill(); ctx.stroke();
         ctx.fillStyle = Math.floor(p.t * 3) % 2 ? C.bad : '#501512'; ctx.beginPath(); ctx.arc(8, 0, 3.5, 0, TAU); ctx.fill();
-      } else if (p.type === 'crystal') {
+      } else if (p.type === 'crystal' || p.type === 'light') {
         ctx.rotate(p.t * 2);
         ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(7, 0); ctx.lineTo(0, 10); ctx.lineTo(-7, 0); ctx.closePath(); ctx.stroke();
       } else {
@@ -1681,6 +2249,7 @@
     noGlow();
 
     if (state !== 'gameover') { drawShip(); drawCaptured(); }
+    if (M.def.drawAbove) M.def.drawAbove(vis);
 
     ctx.globalCompositeOperation = 'lighter';
     for (const p of parts) {
@@ -1738,6 +2307,7 @@
     for (const e of enemies) if (!e.dormant && !e.hidden && e.type !== 'turret' && (e.type !== 'mine' || e.armed) && dist(e, ship) < 1100) edgeArrow(e.x, e.y, C.bad, 8);
     const nav = M.def.nav();
     if (nav) edgeArrow(nav.x, nav.y, C.hull, 14, Math.round(dist(nav, ship) / 10) + 'm');
+    if (M.def.hud) M.def.hud();
     if (M.hole) {
       edgeArrow(M.hole.x, M.hole.y, '#ff8a3c', 11);
       const pull = holePull(Math.max(1, dist(ship, M.hole))) / SHIP_THRUST;
@@ -1895,7 +2465,7 @@
     drawBackground(cam.x, cam.y);
     drawWorld();
     ctx.fillStyle = 'rgba(12,0,0,0.6)'; ctx.fillRect(0, 0, W, H);
-    txt('SHIP DESTROYED', W / 2, H / 2 - 110, 64, C.bad);
+    txt(M.failText || 'SHIP DESTROYED', W / 2, H / 2 - 110, M.failText ? 46 : 64, C.bad);
     if (stateT > 1.2) {
       txt('CONTINUE?', W / 2, H / 2 - 20, 34, C.white);
       txt(String(Math.max(0, Math.ceil(10.2 - stateT))), W / 2, H / 2 + 50, 80, C.eng);
@@ -1968,6 +2538,7 @@
       case 'briefing': drawBriefing(); break;
       case 'play':
         drawBackground(cam.x, cam.y); drawWorld();
+        if (M.def.drawScreen) M.def.drawScreen();
         if (M.doneT < JUMP_GO) drawHud(); // the panels clear away before the jump smears the view
         if (M.doneT > 0) { drawJump(); txt('MISSION COMPLETE', W / 2, H / 2 - 110, 44, C.hull, 'center', clamp(1.6 - M.doneT, 0, 1)); }
         break;
@@ -1995,7 +2566,7 @@
 
   if (DEV) {
     window.TRINARY = {
-      get state() { return state; }, get G() { return G; }, get ship() { return ship; }, get M() { return M; }, get stats() { return stats; }, get mTime() { return mTime; }, get cross() { return cross; }, get cam() { return cam; }, get W() { return W; }, get pickups() { return pickups; }, get shots() { return shots; }, get enemies() { return enemies; }, get asts() { return asts; }, get paused() { return paused; }, get stats() { return stats; },
+      get state() { return state; }, get G() { return G; }, get ship() { return ship; }, get M() { return M; }, get stats() { return stats; }, get mTime() { return mTime; }, get cross() { return cross; }, get cam() { return cam; }, get W() { return W; }, get pickups() { return pickups; }, get shots() { return shots; }, get enemies() { return enemies; }, get asts() { return asts; }, get bulletsArr() { return bullets; }, get paused() { return paused; }, get stats() { return stats; },
       get counts() { return { asts: asts.length, enemies: enemies.length, bullets: bullets.length, shots: shots.length, parts: parts.length }; },
       goto(i) { G.mi = i; startMission(); },
     };

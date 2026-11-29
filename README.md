@@ -16,11 +16,32 @@ is on, and the hull is shared, so the crew has to talk to each other.
 Difficulty (Easy / Normal / Hard) is chosen on the title screen with either
 stick, left or right, and is remembered. Harder settings score more.
 
-Eight missions, then it loops harder: asteroid belt run, escape-pod rescue,
-pirate ambush, the Dreadnought (a mid-game boss), docking inside a spinning
-station, pod recovery around a black hole, Iron Storm (a mined asteroid run
-where some rocks split open to reveal gun turrets), and Critical Mass. Finishing a
-mission jumps the ship to hyperspace.
+Twelve missions, then it loops harder:
+
+1. **The Belt** - asteroid run to a jump gate.
+2. **Mayday** - pull 5 escape pods aboard with the attractor field.
+3. **Ambush** - three waves of pirates.
+4. **Dreadnought** - mid-game boss: four turrets, then the core.
+5. **Homecoming** - cross a minefield and dock inside a spinning station.
+6. **Event Horizon** - recover pods around a black hole.
+7. **Iron Storm** - mined asteroid run; some rocks split open into gun turrets.
+8. **Critical Mass** - spiked boss with tractor drones and a black hole inside.
+9. **Armada** - escort a shielded convoy across the map. Its forward gun kills
+   anything in a cone ahead, so raiders come from the flanks and rear. The
+   crew's weapons and ship pass harmlessly over it. If its shield and hull
+   are worn away, the mission fails.
+10. **The Space Between** - asteroid run in the dark. The ship carries a small
+    bubble of light; blue arrows point to energy drops that widen it.
+11. **Lunacy** - the ship is carried round a moon in a circular orbit; fly in
+    or out to change height. Four waves of raiders. Do not hit the surface.
+12. **Planetfall** - final boss. A capital ship over Earth fires beams at the
+    planet (fly through one and it burns). Destroy its six cannons and
+    recover six pods; then fly into the hangar. The pilot holds B3 to lock
+    on, the gunner fires a torpedo at the shield generator, the engineer fires
+    the pulse. Then reach the safe zone and stop within 60 seconds before it
+    blows.
+
+Finishing a mission jumps the ship to hyperspace.
 
 The black hole (mission 6) pulls on everything: gently far out, harder the
 closer you get. At the dashed red event horizon the pull is 90% of the ship's
