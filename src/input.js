@@ -156,7 +156,9 @@ const Input = (() => {
     mouse.moved = mouse._moved;
     mouse.left = mouse._l; mouse.right = mouse._r;
     mouse.leftPressed = mouse._pl; mouse.rightPressed = mouse._pr;
-    mouse.active = mouse.moved || mouse.left || mouse.right;
+    // a trackball can creep a pixel or two on its own (or when the cabinet is bumped): only a real
+    // roll counts as someone being on the gunner station
+    mouse.active = Math.abs(mouse._dx) + Math.abs(mouse._dy) > 3 || (mouse.moved && !mouse.locked) || mouse.left || mouse.right;
     mouse._dx = mouse._dy = 0; mouse._moved = mouse._pl = mouse._pr = false;
     if (mouse.leftPressed) api.any = true;
 

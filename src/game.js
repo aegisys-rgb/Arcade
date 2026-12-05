@@ -166,8 +166,8 @@
   // gains ground; inside the horizon it overpowers the engines and only BOOST can get you out.
   const SHIP_THRUST = 560, HOLE_FAR_PULL = 25, HOLE_EDGE_PULL = 0.9, HOLE_CORE_PULL = 1.6;
   function holePull(r) {
-    const h = M.hole, edge = SHIP_THRUST * HOLE_EDGE_PULL;
-    if (r >= h.R) return HOLE_FAR_PULL + (edge - HOLE_FAR_PULL) * Math.pow(h.R / r, 1.6);
+    const h = M.hole, edge = SHIP_THRUST * (h.edge || HOLE_EDGE_PULL), far = h.far || HOLE_FAR_PULL;
+    if (r >= h.R) return far + (edge - far) * Math.pow(h.R / r, h.fall || 1.6);
     return lerp(SHIP_THRUST * HOLE_CORE_PULL, edge, clamp((r - h.core) / (h.R - h.core), 0, 1));
   }
   // Pulls o toward the hole; returns true if it has fallen into the singularity.
@@ -194,9 +194,9 @@
   }
 
   function mkMimic(x, y) {
-    const shape = [];
-    for (let i = 0; i < 10; i++) shape.push(rand(0.8, 1.12));
-    return mkEnemy('mimic', x, y, { hidden: true, open: 0, shape, rot: Math.random() * TAU, spin: rand(-0.4, 0.4), vx: rand(-25, 25), vy: rand(-25, 25), split: 0, cd: 0.9 });
+    const tier = Math.random() < 0.55 ? 1 : 2, shape = [];
+    for (let i = 0; i < 8 + tier * 2; i++) shape.push(rand(0.74, 1.14));
+    return mkEnemy('mimic', x, y, { hidden: true, open: 0, shape, r: [18, 34, 58][tier], hp: [6, 10, 16][tier], maxHp: [6, 10, 16][tier], rot: Math.random() * TAU, spin: rand(-0.8, 0.8), vx: rand(-40, 40), vy: rand(-40, 40), split: 0, cd: 0.9 });
   }
   function mkPickup(type, x, y, vx, vy) {
     pickups.push({ type, x, y, vx: vx || rand(-30, 30), vy: vy || rand(-30, 30), r: type === 'pod' ? 16 : 11, t: Math.random() * 10, life: type === 'pod' ? Infinity : 22 });
@@ -289,7 +289,7 @@
       M.maw = {
         x: 2000, y: 1100, vx: 0, vy: 0, rot: 0, t: 0, phase: 1, openT: 0, dead: false,
         banks: [bank, bank, bank, bank], bankMax: bank, flash: [0, 0, 0, 0],
-        hp: 110 + 30 * diff(), hpMax: 110 + 30 * diff(), coreFlash: 0,
+        hp: 190 + 45 * diff(), hpMax: 190 + 45 * diff(), coreFlash: 0,
         targets: [0, 1, 2, 3].map(() => ({ x: 0, y: 0, vx: 0, vy: 0, r: 30, dead: false })),
         core: { x: 0, y: 0, vx: 0, vy: 0, r: 40, dead: false },
       };
@@ -309,13 +309,31 @@
         m.vx = lerp(m.vx, dx / d * sp, Math.min(1, dt)); m.vy = lerp(m.vy, dy / d * sp, Math.min(1, dt));
         // tractor drones
         M.spawnT -= dt;
-        const maxT = Math.max(1, Math.round((2 + diff()) * D().foes));
+        const maxT = Math.max(2, Math.round((3 + diff()) * D().foes));
         if (M.spawnT <= 0) {
-          M.spawnT = 5.5 - Math.min(2, diff());
+          M.spawnT = 4 - Math.min(1.5, diff() * 0.75);
           if (enemies.filter((e) => e.type === 'tractor').length < maxT) {
             const a = Math.atan2(dy, dx) + rand(-0.8, 0.8);
             mkEnemy('tractor', m.x + Math.cos(a) * (MAW_B + 70), m.y + Math.sin(a) * (MAW_B + 70), { capCd: 1 });
           }
+        }
+        // each broken side exposes the gravity core: debris starts streaming in through the gap
+        const open = [0, 1, 2, 3].filter((i) => m.banks[i] <= 0);
+        if (open.length) {
+          M.inT = (M.inT || 0) - dt;
+          if (M.inT <= 0 && asts.length < 60) {
+            M.inT = 2.4 / open.length;
+            const a = m.rot + pick(open) * Math.PI / 2 + rand(-0.55, 0.55), r = rand(750, 950);
+            const x = m.x + Math.cos(a) * r, y = m.y + Math.sin(a) * r, sp = rand(90, 150);
+            const rock = mkAst(x, y, Math.random() < 0.6 ? 0 : 1, -Math.cos(a) * sp, -Math.sin(a) * sp);
+            rock.infall = true; asts.push(rock);
+          }
+        }
+        for (const r of asts) {
+          if (!r.infall || r.dead) continue;
+          const ax = m.x - r.x, ay = m.y - r.y, ad = Math.hypot(ax, ay) || 1;
+          r.vx += ax / ad * 140 * dt; r.vy += ay / ad * 140 * dt;
+          if (mawLocal(m, r.x, r.y).depth < MAW_B + MAW_SPIKE) { r.dead = true; addParts(r.x, r.y, 10, '#ff8a3c', 90, 0.5, 2.5); }
         }
         // hull and spikes
         const L = mawLocal(m, ship.x, ship.y);
@@ -340,12 +358,33 @@
           parts.push({ x: m.x + Math.cos(a) * r, y: m.y + Math.sin(a) * r, vx: -Math.cos(a) * r * 2.2, vy: -Math.sin(a) * r * 2.2, life: 0.42, max: 0.42, color: pick([C.bad, '#ff8a3c', '#ffd29a']), size: 3 });
         }
         if (m.openT > 1.2) {
-          if (!M.hole) { M.hole = { x: m.x, y: m.y, R: 20, core: 8, spin: 0 }; Sfx.boom(1.2); shake = Math.max(shake, 25); }
+          if (!M.hole) { M.hole = { x: m.x, y: m.y, R: 20, core: 8, spin: 0, edge: 0.97, far: 70, fall: 1.15 }; Sfx.boom(1.2); shake = Math.max(shake, 25); }
           const g = clamp((m.openT - 1.2) / 0.9, 0, 1);
           M.hole.R = lerp(20, 115, g); M.hole.core = lerp(8, 32, g);
           // hunts the ship, a little slower than it can fly
           const sp = 80 + 12 * diff();
           m.vx = lerp(m.vx, dx / d * sp, Math.min(1, dt * 0.8)); m.vy = lerp(m.vy, dy / d * sp, Math.min(1, dt * 0.8));
+        }
+      }
+      // ordinary kill drones join the fight in both phases
+      M.droneT = (M.droneT === undefined ? 6 : M.droneT) - dt;
+      if (M.droneT <= 0) {
+        M.droneT = 5 - Math.min(2, diff());
+        const cap = Math.max(2, Math.round((4 + diff()) * D().foes));
+        if (enemies.filter((e) => e.type === 'drone').length < cap) {
+          const a = Math.random() * TAU;
+          mkEnemy('drone', clamp(ship.x + Math.cos(a) * 750, 40, world.w - 40), clamp(ship.y + Math.sin(a) * 750, 40, world.h - 40));
+          mkEnemy('drone', clamp(ship.x + Math.cos(a + 0.3) * 800, 40, world.w - 40), clamp(ship.y + Math.sin(a + 0.3) * 800, 40, world.h - 40));
+        }
+      }
+      // in the black-hole phase, debris keeps falling in from all around
+      if (m.phase === 2 && M.hole) {
+        M.inT = (M.inT || 0) - dt;
+        if (M.inT <= 0 && asts.length < 70) {
+          M.inT = 0.55;
+          const a = Math.random() * TAU, r = rand(850, 1100), sp = rand(40, 110);
+          const x = clamp(m.x + Math.cos(a) * r, 30, world.w - 30), y = clamp(m.y + Math.sin(a) * r, 30, world.h - 30);
+          asts.push(mkAst(x, y, Math.random() < 0.55 ? 0 : 1, -Math.sin(a) * sp, Math.cos(a) * sp));
         }
       }
       m.x = clamp(m.x + m.vx * dt, 250, world.w - 250); m.y = clamp(m.y + m.vy * dt, 250, world.h - 250);
@@ -443,6 +482,8 @@
           ctx.fillStyle = C.bad; ctx.fillRect(bx + 2, -46, 10, 92 * f);
           ctx.strokeStyle = C.bad; ctx.lineWidth = 1.5; ctx.strokeRect(bx, -48, 14, 96);
         } else {
+          glow('#ff8a3c', 24); ctx.strokeStyle = 'rgba(255,150,70,' + (0.55 + 0.35 * Math.sin(m.t * 6 + i)) + ')'; ctx.lineWidth = 7;
+          ctx.beginPath(); ctx.moveTo(B - 4, -B + 10); ctx.lineTo(B - 4, B - 10); ctx.stroke(); noGlow();
           ctx.strokeStyle = '#6b3a44'; ctx.lineWidth = 3;
           for (let j = 0; j < 5; j++) { const y = -B + (j + 0.5) * (2 * B / 5); ctx.beginPath(); ctx.moveTo(B, y); ctx.lineTo(B + 8, y); ctx.stroke(); }
         }
@@ -1635,62 +1676,68 @@
       else if (m.moved) { cross.x = m.ax * (W / innerWidth); cross.y = m.ay * (H / innerHeight); }
       fire = m.left; torp = m.right;
     } else {
-      // Auto-gunner. On missions that are won by fighting (waves, escorts, bosses) it fights at full
-      // speed and works the objective; elsewhere it is slow, a stopgap rather than a substitute.
+      // Auto-gunner: plays like a decent human, not a machine. It only engages what is on screen,
+      // takes a moment to notice a new target and swing the reticle over, misses a good share of
+      // its cannon shots, and sticks with a target rather than flitting between them.
+      // On missions won by fighting it works the objective; elsewhere it is slower still.
       const combat = ['battle', 'boss', 'maw', 'escort', 'moon', 'final'].includes(M.def.type);
+      const onScreen = (t) => t.x > cam.x + 10 && t.x < cam.x + W - 10 && t.y > cam.y + 10 && t.y < cam.y + H - 10;
       let tgt = null, isEnemy = false, best = Infinity, valuable = false;
       const pri = M.def.autoTarget && M.def.autoTarget();
-      if (pri) { tgt = pri; isEnemy = true; valuable = true; }
+      if (pri) { tgt = pri; isEnemy = true; valuable = true; best = 0; }
       else {
-        // Score every target: lower is better. Objective targets are preferred, missiles and anything
-        // about to hit the ship come first, and raiders closing on something we protect jump the queue.
-        const reach = combat ? 1300 : 520;
+        // Score every target on screen: lower is better.
         const objectives = M.def.lockables ? M.def.lockables() : [];
-        const consider = (t, score, val) => { if (score < best) { best = score; tgt = t; isEnemy = true; valuable = val; } };
-        for (const t of objectives) { const d = dist(t, ship); if (d < reach) consider(t, d * 0.6, true); }
+        const consider = (t, score, val, enemy) => {
+          if (t === M.aiTgt) score *= 0.6; // stick with what we are already on
+          if (score < best) { best = score; tgt = t; isEnemy = enemy; valuable = val; }
+        };
+        for (const t of objectives) if (onScreen(t)) consider(t, dist(t, ship) * 0.6, true, true);
         for (const e of enemies) {
-          if (e.dormant || e.hidden || e.dead || (e.type === 'boss' && turretsAlive())) continue;
+          if (e.dormant || e.hidden || e.dead || (e.type === 'boss' && turretsAlive()) || !onScreen(e)) continue;
           const d = dist(e, ship);
-          if (d > reach) continue;
           let sc = d;
           if (e.type === 'missile') sc *= 0.3;
           else if (e.type === 'boss' || e.type === 'turret') sc *= 0.6;
           if (d < 300 && e.type !== 'turret') sc *= 0.5; // close enough to hurt us
           if (e.hunt && e.hunt !== ship && !e.hunt.dead) sc = Math.min(sc, dist(e, e.hunt) * 0.7); // closing on the armada or a base
-          consider(e, sc, e.type !== 'drone' && e.type !== 'missile');
+          consider(e, sc, e.type !== 'drone' && e.type !== 'missile', true);
         }
+        // shield bubbles round pods are a job in themselves: only a real threat pulls it away
+        for (const p of pickups) if (p.shield > 0 && onScreen(p)) consider(p, dist(p, ship) * 0.45, true, false);
+        if (!tgt) for (const a of asts) { const d = dist(a, ship) - a.r; if (d < 190 && onScreen(a)) consider(a, d * 2, false, false); }
       }
-      if (!tgt) { let bd = 190; for (const a of asts) { const d = dist(a, ship) - a.r; if (d < bd) { bd = d; tgt = a; } } }
-      if (!tgt) { let bd = 480; for (const p of pickups) { if (!(p.shield > 0)) continue; const d = dist(p, ship); if (d < bd) { bd = d; tgt = p; } } }
-      const lead = tgt ? dist(tgt, ship) / 950 : 0; // aim where the target will be
-      // shots inherit 40% of the ship's velocity, so lead by the target's velocity relative to that
-      const px = tgt ? tgt.x + (tgt.vx - ship.vx * 0.4) * lead : ship.x + Math.cos(ship.ang) * 150;
-      const py = tgt ? tgt.y + (tgt.vy - ship.vy * 0.4) * lead : ship.y + Math.sin(ship.ang) * 150;
-      // Swing the turret by angle, so it can track targets that are off screen or crossing fast.
-      const want = Math.atan2(py - ship.y, px - ship.x);
-      const cur = Math.atan2(cross.y + cam.y - ship.y, cross.x + cam.x - ship.x);
-      const na = turnTo(cur, want, (combat ? 7 : 2.5) * dt);
-      const sx = ship.x - cam.x, sy = ship.y - cam.y, cx = Math.cos(na), cy = Math.sin(na);
-      let r = Math.hypot(px - ship.x, py - ship.y);
-      if (cx > 0.001) r = Math.min(r, (W - 12 - sx) / cx); else if (cx < -0.001) r = Math.min(r, (12 - sx) / cx);
-      if (cy > 0.001) r = Math.min(r, (H - 12 - sy) / cy); else if (cy < -0.001) r = Math.min(r, (12 - sy) / cy);
-      r = Math.max(30, r);
-      cross.x = sx + cx * r; cross.y = sy + cy * r;
-      const err = tgt ? Math.abs(angDiff(na, want)) : 9, td = tgt ? dist(tgt, ship) : 9999;
-      const onTarget = err < (combat ? 0.1 : 0.07);
-      // the cannon only reaches about 650px, so don't waste heat on anything further
+      if (tgt !== M.aiTgt) { M.aiTgt = tgt; M.aiReact = rand(0.25, 0.45) * (combat ? 1 : 1.6); } // a moment to notice it
+      M.aiReact = Math.max(0, (M.aiReact || 0) - dt);
+      const td = tgt ? dist(tgt, ship) : 9999;
+      const lead = tgt ? td / 950 : 0; // aim where the target will be (shots inherit 40% of the ship's velocity)
+      const px = tgt ? tgt.x + ((tgt.vx || 0) - ship.vx * 0.4) * lead - cam.x : ship.x - cam.x + Math.cos(ship.ang) * 150;
+      const py = tgt ? tgt.y + ((tgt.vy || 0) - ship.vy * 0.4) * lead - cam.y : ship.y - cam.y + Math.sin(ship.ang) * 150;
+      // the reticle travels at a hand's pace across the screen, not instantly
+      if (M.aiReact <= 0) {
+        const speed = combat ? 1100 : 650, ddx = px - cross.x, ddy = py - cross.y, dd = Math.hypot(ddx, ddy);
+        const step = Math.min(dd, speed * dt + dd * Math.min(1, dt * 3));
+        if (dd > 0.5) { cross.x += ddx / dd * step; cross.y += ddy / dd * step; }
+      }
+      const off = Math.hypot(px - cross.x, py - cross.y), size = tgt ? (tgt.r || 20) : 0;
+      const onTarget = !!tgt && M.aiReact <= 0 && off < size + 14;
       fire = onTarget && td < 660 && ship.heat < (combat ? 0.9 : 0.7);
-      // torpedoes home and fly twice as far: use them freely in a fight, on anything worth the reload
-      torp = isEnemy && err < (combat ? 0.18 : 0.07) && td < 1250 && (valuable || (combat && td > 520) || ship.overheated);
+      torp = isEnemy && onTarget && td < 1250 && (valuable || (combat && td > 520) || ship.overheated);
       if (ship.captor) { fire = ship.heat < 0.9; torp = true; } // caught: shoot our way out
       rate = combat ? 1 : 0.4;
       ship.autoTorpMul = combat ? 1 : 2.5;
       ship.autoTgt = isEnemy ? tgt : null; // the AI's torpedoes lock straight onto what it is shooting at
+      // about 38% of its cannon shots go wide
+      if (fire && tgt && !ship.captor) {
+        const a = Math.random() * TAU, miss = Math.random() < 0.42;
+        const r = miss ? size + rand(14, 40) : rand(0, size * 0.45);
+        M.aiShot = { x: tgt.x + ((tgt.vx || 0) - ship.vx * 0.4) * lead + Math.cos(a) * r, y: tgt.y + ((tgt.vy || 0) - ship.vy * 0.4) * lead + Math.sin(a) * r };
+      } else M.aiShot = null;
     }
     cross.x = clamp(cross.x, 8, W - 8); cross.y = clamp(cross.y, 8, H - 8);
     const ax = cross.x + cam.x, ay = cross.y + cam.y;
     ship.turretAng = Math.atan2(ay - ship.y, ax - ship.x);
-    if (fire) fireCannon(ax, ay, rate);
+    if (fire) { const sh = gunAuto && M.aiShot; fireCannon(sh ? sh.x : ax, sh ? sh.y : ay, rate); }
     if (torp) fireTorpedo(ax, ay, gunAuto ? ship.autoTorpMul : 1, gunAuto && ship.autoTgt && !ship.autoTgt.dead ? ship.autoTgt : null);
   }
 
@@ -1745,6 +1792,17 @@
       // Deliberately sluggish: it never repairs or fires the pulse, and it turns too slowly to cover two threats.
       if (a !== null) ship.shieldAng = turnTo(ship.shieldAng, a, 1.6 * dt);
       if (M.def.wantPulse && M.def.wantPulse()) firePulse(); // a step that cannot be finished without it
+      else if (ship.pulse <= 0 && state === 'play' && M.doneT === 0) {
+        // a crowd around the ship, a missile about to hit, or a tractor cage: worth the 30 seconds
+        let near = 0, urgent = false;
+        for (const e of enemies) {
+          if (e.dead || e.dormant || e.hidden) continue;
+          const d = dist(e, ship);
+          if (d < PULSE_R * 0.85 && e.type !== 'turret') near++;
+          if (e.type === 'missile' && d < 160) urgent = true;
+        }
+        if (ship.captor || urgent || near >= 3 || (near >= 2 && ship.hull < 40)) firePulse();
+      }
     }
     if (ship.repairing && ship.shield > 4 && ship.hull < 100 && ship.shieldOn) {
       ship.shield -= 14 * dt;
@@ -1826,6 +1884,10 @@
       } else if (e.type === 'mimic') {
         e.rot += e.spin * dt * (e.hidden ? 1 : 0.2);
         if (e.hidden) {
+          // drifts like any rock, but slowly wanders toward the ship so it gets to spring its trap
+          if (d < 1300) { e.vx += Math.cos(a) * 22 * dt; e.vy += Math.sin(a) * 22 * dt; }
+          const sp = Math.hypot(e.vx, e.vy);
+          if (sp > 75) { e.vx *= 75 / sp; e.vy *= 75 / sp; }
           if (d < 380) {
             // split down the middle, across the line to the ship, so the gun faces it
             e.hidden = false; e.split = a + Math.PI / 2 - e.rot; e.vx *= 0.3; e.vy *= 0.3;
@@ -1866,7 +1928,7 @@
         e.ang = a;
         if (!ship.captor && d < 110 && e.capCd <= 0 && state === 'play') {
           ship.captor = e; Sfx.shieldDown(); shake = Math.max(shake, 8);
-          e.hp = e.maxHp = 14 + 4 * diff(); // the closed cage is tougher than the drone in flight
+          e.hp = e.maxHp = 22 + 5 * diff(); // the closed cage is tougher than the drone in flight
           addText(ship.x, ship.y - 50, 'CAPTURED!', '#ffe14d');
           continue;
         }
@@ -2391,16 +2453,17 @@
           // the hidden gun
           ctx.save(); ctx.rotate(e.ang);
           ctx.fillStyle = '#3a1218'; ctx.strokeStyle = col; ctx.lineWidth = 2.5; glow(C.bad, 10);
-          ctx.beginPath(); ctx.arc(0, 0, 13 * e.open, 0, TAU); ctx.fill(); ctx.stroke();
-          ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(26 * e.open, 0); ctx.stroke();
+          const gs = e.r / 34;
+          ctx.beginPath(); ctx.arc(0, 0, 13 * gs * e.open, 0, TAU); ctx.fill(); ctx.stroke();
+          ctx.lineWidth = 6 * gs; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(26 * gs * e.open, 0); ctx.stroke();
           noGlow(); ctx.restore();
           // two rock halves, parted along the split line
           ctx.rotate(e.rot);
           for (const side of [-1, 1]) {
             ctx.save();
-            const nx = Math.cos(e.split + Math.PI / 2) * side, ny = Math.sin(e.split + Math.PI / 2) * side, o = e.open * 22;
+            const nx = Math.cos(e.split + Math.PI / 2) * side, ny = Math.sin(e.split + Math.PI / 2) * side, o = e.open * e.r * 0.65;
             ctx.translate(nx * o, ny * o);
-            ctx.save(); ctx.rotate(e.split); ctx.beginPath(); ctx.rect(-80, side > 0 ? 0 : -80, 160, 80); ctx.restore(); ctx.clip();
+            ctx.save(); ctx.rotate(e.split); ctx.beginPath(); ctx.rect(-100, side > 0 ? 0 : -100, 200, 100); ctx.restore(); ctx.clip();
             poly(); ctx.fillStyle = rockFill; ctx.fill(); ctx.strokeStyle = rockLine; ctx.lineWidth = 2; ctx.stroke();
             ctx.restore();
           }
@@ -2790,7 +2853,7 @@
 
   if (DEV) {
     window.TRINARY = {
-      get state() { return state; }, get G() { return G; }, get ship() { return ship; }, get M() { return M; }, get stats() { return stats; }, get mTime() { return mTime; }, get cross() { return cross; }, get cam() { return cam; }, get W() { return W; }, get pickups() { return pickups; }, get shots() { return shots; }, get enemies() { return enemies; }, get asts() { return asts; }, get bulletsArr() { return bullets; }, get paused() { return paused; }, get stats() { return stats; },
+      get state() { return state; }, get G() { return G; }, get ship() { return ship; }, get M() { return M; }, get stats() { return stats; }, get autos() { return [gunAuto, engAuto, gunIdle.toFixed(1), engIdle.toFixed(1)]; }, get mTime() { return mTime; }, get cross() { return cross; }, get cam() { return cam; }, get W() { return W; }, get pickups() { return pickups; }, get shots() { return shots; }, get enemies() { return enemies; }, get asts() { return asts; }, get bulletsArr() { return bullets; }, get paused() { return paused; }, get stats() { return stats; },
       get counts() { return { asts: asts.length, enemies: enemies.length, bullets: bullets.length, shots: shots.length, parts: parts.length }; },
       goto(i) { G.mi = i; startMission(); },
     };
