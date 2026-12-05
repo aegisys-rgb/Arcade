@@ -1,0 +1,17 @@
+{
+  "name": "trinary",
+  "productName": "TRINARY",
+  "version": "1.0.0",
+  "description": "Three-station co-op starship game for an arcade cabinet",
+  "private": true,
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-packager . TRINARY --platform=win32 --arch=x64 --out=dist --overwrite --asar --prune=false --ignore=^/node_modules --ignore=^/dist --ignore=^/\\.github --ignore=^/\\.gitignore --ignore=\\.bat$ --ignore=^/README --ignore=^/package-lock\\.json",
+    "zip:win": "cd dist && rm -f TRINARY-win32-x64.zip && zip -qr TRINARY-win32-x64.zip TRINARY-win32-x64"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.0",
+    "electron": "45.3.2"
+  }
+}

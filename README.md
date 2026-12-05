@@ -73,19 +73,36 @@ browser you can also open `index.html?start=N` (e.g. `?start=6`). Any station no
 
 ## Running it
 
-Double-click **`Play TRINARY.bat`**. It opens the game full screen in Chrome or
-Edge. No install, no internet, no build step. (Or open `index.html` in a
-browser and press F11.)
+### Windows app (recommended for LaunchBox / BigBox)
 
-### LaunchBox
+TRINARY ships as a self-contained Windows program: a folder with `TRINARY.exe`
+in it. No browser or install needed.
 
-1. Copy this whole folder somewhere permanent, e.g. `C:\Games\TRINARY`.
-2. In LaunchBox: *Add > Add Manually*, and set the application path to
-   `Play TRINARY.bat`. Treat it as a Windows game; no emulator is needed.
-3. Launch it. Click the trackball button once so the game can capture the trackball.
+**Getting the build:** every push to GitHub builds it automatically. On the
+repository page open **Actions -> Windows build**, click the latest run, and
+download **TRINARY-windows-x64** under *Artifacts*. Unzip it somewhere
+permanent, e.g. `C:\Games\TRINARY`.
 
-**Esc** quits. If your cabinet's exit button does not send Esc, LaunchBox's
-"close the active window" controller binding works too.
+To build it yourself instead (Windows, macOS or Linux with Node.js 22):
+
+    npm install
+    npm run build:win        # output: dist/TRINARY-win32-x64/TRINARY.exe
+
+**LaunchBox / BigBox:** *Add > Add Manually*, set the application path to
+`TRINARY.exe`. It opens full screen; **Esc** quits. Optional command-line
+parameters (LaunchBox: *Edit > Launching > Application Command-Line
+Parameters*):
+
+- `--start=5` start at mission 5
+- `--nolock` don't capture the trackball pointer
+- `--windowed` run in a window (testing)
+
+High scores, difficulty and the stick-swap setting are kept between runs.
+
+### In a browser
+
+Double-click `Play TRINARY.bat` (Chrome or Edge, full screen), or open
+`index.html` and press F11.
 
 ## Controls and wiring
 
