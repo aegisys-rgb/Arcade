@@ -7,6 +7,10 @@ const { app, BrowserWindow } = require('electron');
 const path = require('path');
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // sound without a click first
+// The cabinet runs the game straight off a network share so it can be updated remotely.
+// Chromium's sandbox refuses to start its GPU and renderer processes from a network path,
+// so the app quits with no window. The game only loads its own local files, so it can run unsandboxed.
+app.commandLine.appendSwitch('no-sandbox');
 
 const args = process.argv.slice(1);
 const query = {};
