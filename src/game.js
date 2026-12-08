@@ -55,6 +55,10 @@
   let entry = { letters: [0, 0, 0], pos: 0 };
   let results = null;
   let toast = '', toastT = 0;
+  let zoom = 1; // camera zoom: 1 = normal, smaller = zoomed out
+  // screen <-> world, allowing for the zoom (which is about the centre of the screen)
+  const toScreen = (x, y) => [W / 2 + (x - cam.x - W / 2) * zoom, H / 2 + (y - cam.y - H / 2) * zoom];
+  const toWorld = (x, y) => [cam.x + W / 2 + (x - W / 2) / zoom, cam.y + H / 2 + (y - H / 2) / zoom];
 
   try { highs = JSON.parse(localStorage.getItem('trinary.highs') || '[]'); } catch (e) { highs = []; }
   if (!Array.isArray(highs) || !highs.length) {
@@ -1766,6 +1770,8 @@
     // the crust blasts away to show what is inside
     revealStep(dt) {
       const m = M.lode;
+      if (!M.preview) { M.preview = mkMasteroid(m.x, m.y); M.preview.preview = true; }
+      M.preview.t += dt; M.preview.rot += 0.1 * dt;
       const was = m.reveal;
       m.reveal += dt;
       ship.safeT = 0.2;
@@ -1794,12 +1800,14 @@
       for (const v of m.veins) if (!v.done) { const p = veinPos(v), d = dist(p, ship); if (d < bd) { bd = d; best = p; } }
       return best;
     },
-    done: () => M.lode.reveal > 5,
-    camera: () => (M.lode.reveal >= 0 ? { x: lerp(ship.x, M.lode.x, 0.75), y: lerp(ship.y, M.lode.y, 0.75) } : null),
+    done: () => M.lode.reveal > 6,
+    // the reveal centres on the asteroid and pulls back so all of it is in view (and the ship too, if it is near)
+    camera: () => (M.lode.reveal >= 0 ? { x: M.lode.x, y: M.lode.y } : null),
+    zoom: () => (M.lode.reveal >= 0 ? clamp((H / 2 - 30) / Math.max(M.lode.R * 1.35, dist(ship, M.lode) + 60), 0.42, 1) : 1),
     hud() {
       const m = M.lode;
       if (m.reveal >= 0) {
-        if (m.reveal > 2.6) txt('MASTEROID', W / 2, H / 2 - 150, 64, C.bad, 'center', Math.floor(stateT * 5) % 2 ? 1 : 0.5);
+        if (m.reveal > 2.6) txt('MASTEROID', W / 2, 120, 64, C.bad, 'center', Math.floor(stateT * 5) % 2 ? 1 : 0.5);
         return;
       }
       const blinkA = Math.floor(stateT * 3) % 2 ? 1 : 0.6;
@@ -1816,17 +1824,8 @@
       ctx.beginPath(); ctx.arc(m.x, m.y, dist(ship, m), 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
       if (!vis(m, m.R + 80)) return;
       const crust = m.reveal < 0 ? 1 : clamp(1 - m.reveal / 2.4, 0, 1);
+      if (m.reveal >= 0 && M.preview) drawMasteroid(M.preview, vis); // what is inside: the Masteroid itself
       ctx.save(); ctx.translate(m.x, m.y); ctx.rotate(m.rot);
-      // what is inside: a dark core veined with fire
-      if (m.reveal >= 0) {
-        const cr = m.R * 0.62;
-        const g = ctx.createRadialGradient(0, 0, cr * 0.2, 0, 0, cr);
-        g.addColorStop(0, '#3a0d0a'); g.addColorStop(1, '#120606');
-        ctx.fillStyle = g; glow(C.bad, 40); ctx.beginPath(); ctx.arc(0, 0, cr, 0, TAU); ctx.fill(); noGlow();
-        ctx.strokeStyle = '#ff6a2a'; ctx.lineWidth = 3; glow('#ff6a2a', 14);
-        for (let i = 0; i < 9; i++) { const a = i * TAU / 9; ctx.beginPath(); ctx.moveTo(Math.cos(a) * cr * 0.25, Math.sin(a) * cr * 0.25); ctx.lineTo(Math.cos(a + 0.3) * cr * 0.6, Math.sin(a + 0.3) * cr * 0.6); ctx.lineTo(Math.cos(a + 0.1) * cr * 0.95, Math.sin(a + 0.1) * cr * 0.95); ctx.stroke(); }
-        noGlow();
-      }
       if (crust > 0) {
         ctx.globalAlpha = crust;
         const sc = 1 + (1 - crust) * 0.25;
@@ -1921,21 +1920,111 @@
     e.vx = Math.cos(a) * 260; e.vy = Math.sin(a) * 260;
     Sfx.cannon();
   }
-  const MASTEROID_MISSION = {
-    name: 'MASTEROID', type: 'masteroid', world: [3800, 3800], par: 200,
-    brief: 'The master asteroid. Shoot its turrets while their covers are open - closed covers deflect everything.',
-    setup() {
+  function drawMasteroid(m, vis) {
+      if (!vis(m, 700) || m.phase === 3 && m.bt > 0.6) return;
+      ctx.save(); ctx.translate(m.x, m.y);
+      // the core: red and alive, dark when it "dies", lit again as the shell returns
+      let glowK = 1;
+      if (m.phase === 1.5) glowK = m.bt < 1 ? 1 - m.bt : m.bt < 4.6 ? 0 : clamp((m.bt - 4.6) / 1.5, 0, 1);
+      if (m.phase === 3) glowK = 1 - m.bt / 0.6;
+      const cr = m.phase === 1 ? 50 : m.core.r;
+      const flick = 0.75 + 0.25 * Math.sin(m.t * 6);
+      ctx.fillStyle = m.core.flash > 0 ? '#ffffff' : 'rgb(' + Math.round(40 + 215 * glowK * flick) + ',' + Math.round(40 + 60 * glowK) + ',' + Math.round(40 + 20 * glowK) + ')';
+      if (glowK > 0.05) glow('#ff4a2a', 40 * glowK);
+      ctx.beginPath(); ctx.arc(0, 0, cr, 0, TAU); ctx.fill(); noGlow();
+      ctx.strokeStyle = '#2a1410'; ctx.lineWidth = 4; ctx.stroke();
+      if (m.phase === 1) {
+        // the great rock, with four turret bays
+        ctx.save(); ctx.rotate(m.rot);
+        ctx.beginPath();
+        for (let i = 0; i < m.shape.length; i++) { const a = i / m.shape.length * TAU, r = MST_R * m.shape[i]; if (i) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+        ctx.closePath();
+        const g = ctx.createRadialGradient(-80, -80, 20, 0, 0, MST_R);
+        g.addColorStop(0, '#5b4c40'); g.addColorStop(1, '#241d18');
+        ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#a08a70'; ctx.lineWidth = 3; ctx.stroke();
+        // the central eye
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = '#120a08'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(0, 0, 56, 0, TAU); ctx.stroke();
+        ctx.fillStyle = m.core.flash > 0 ? '#fff' : 'rgba(255,' + Math.round(70 + 60 * flick) + ',40,0.85)'; glow('#ff4a2a', 24); ctx.beginPath(); ctx.arc(0, 0, 44, 0, TAU); ctx.fill(); noGlow();
+        for (const tr of m.turrets) {
+          ctx.save(); ctx.rotate(Math.PI / 4 + tr.k * Math.PI / 2); ctx.translate(MST_R - 34, 0);
+          ctx.fillStyle = '#0d0907'; ctx.fillRect(-30, -30, 60, 60);
+          if (tr.dead) {
+            ctx.fillStyle = '#2a2420'; ctx.beginPath(); ctx.arc(0, 0, 18, 0, TAU); ctx.fill();
+            if (Math.random() < 0.3) addParts(tr.x, tr.y, 1, '#6b7280', 30, 0.8, 4);
+          } else {
+            ctx.rotate(-(m.rot + Math.PI / 4 + tr.k * Math.PI / 2)); // turret faces the ship in world space
+            ctx.rotate(tr.ang);
+            ctx.fillStyle = tr.flash > 0 ? '#fff' : '#3a1218'; ctx.strokeStyle = C.bad; ctx.lineWidth = 2.5; glow(C.bad, tr.open > 0.5 ? 12 : 0);
+            ctx.beginPath(); ctx.arc(0, 0, 18, 0, TAU); ctx.fill(); ctx.stroke();
+            ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(18 + 16 * tr.open, 0); ctx.stroke(); noGlow();
+            ctx.rotate(-tr.ang); ctx.rotate(m.rot + Math.PI / 4 + tr.k * Math.PI / 2);
+            // two cover doors slide apart along the rim
+            const o = tr.open * 30;
+            ctx.fillStyle = '#4a3d33'; ctx.strokeStyle = tr.open < 0.05 ? '#cfd6e4' : '#a08a70'; ctx.lineWidth = 2.5;
+            ctx.fillRect(-30, -30 - o, 60, 30); ctx.strokeRect(-30, -30 - o, 60, 30);
+            ctx.fillRect(-30, o, 60, 30); ctx.strokeRect(-30, o, 60, 30);
+            ctx.strokeStyle = 'rgba(207,214,228,0.5)'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(-24, -6 - o); ctx.lineTo(24, -6 - o); ctx.moveTo(-24, 6 + o); ctx.lineTo(24, 6 + o); ctx.stroke();
+            if (tr.st === 'opening' || (tr.st === 'closed' && tr.t < 0.6)) { ctx.fillStyle = Math.floor(stateT * 10) % 2 ? C.eng : '#5a4a10'; ctx.fillRect(-4, -34, 8, 6); }
+          }
+          ctx.restore();
+          if (!tr.dead && !m.preview) bar(tr.x - 22, tr.y - 44, 44, 5, tr.hp / tr.maxHp, C.bad);
+        }
+        ctx.restore();
+      } else if (m.phase === 1.5 || m.phase === 2) {
+        // the two shell chunks: flung out with the blast, then hooked back on
+        let off = 0;
+        if (m.phase === 1.5) off = m.bt < 1.2 ? m.bt / 1.2 * 520 : m.bt < 4.2 ? 520 : 520 * Math.pow(1 - clamp((m.bt - 4.2) / 2.0, 0, 1), 2);
+        for (let k = 0; k < 2; k++) {
+          const ph = m.srot + k * Math.PI;
+          ctx.save(); ctx.translate(Math.cos(ph) * off, Math.sin(ph) * off);
+          // hooks: bars from the core out to the shell
+          if (off < 40) {
+            ctx.strokeStyle = '#8f9cb5'; ctx.lineWidth = 10;
+            for (const s of [-0.38, 0.38]) { ctx.beginPath(); ctx.moveTo(Math.cos(ph + s) * (m.core.r - 6), Math.sin(ph + s) * (m.core.r - 6)); ctx.lineTo(Math.cos(ph + s) * (SHELL_IN + 8), Math.sin(ph + s) * (SHELL_IN + 8)); ctx.stroke(); }
+          }
+          ctx.beginPath();
+          const n = 12;
+          for (let i = 0; i <= n; i++) { const a = ph - SHELL_HALF + (2 * SHELL_HALF) * i / n, r = SHELL_OUT * m.jag[(i + k * 12) % 24]; const p = [Math.cos(a) * r, Math.sin(a) * r]; if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
+          for (let z = 1; z <= 3; z++) { const a = ph + SHELL_HALF + (z % 2 ? 0.08 : -0.02), r = SHELL_OUT - (SHELL_OUT - SHELL_IN) * z / 4; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+          for (let i = n; i >= 0; i--) { const a = ph - SHELL_HALF + (2 * SHELL_HALF) * i / n; ctx.lineTo(Math.cos(a) * SHELL_IN, Math.sin(a) * SHELL_IN); }
+          for (let z = 1; z <= 3; z++) { const a = ph - SHELL_HALF + (z % 2 ? -0.08 : 0.02), r = SHELL_IN + (SHELL_OUT - SHELL_IN) * z / 4; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+          ctx.closePath();
+          ctx.fillStyle = '#3b3029'; ctx.fill(); ctx.strokeStyle = '#a08a70'; ctx.lineWidth = 3; ctx.stroke();
+          ctx.restore();
+        }
+        // encased turrets
+        if (m.phase === 2) for (const st of m.sturrets) {
+          ctx.save(); ctx.translate(st.x - m.x, st.y - m.y);
+          ctx.fillStyle = '#2a221c'; ctx.strokeStyle = '#6e5f50'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 20, 0, TAU); ctx.fill(); ctx.stroke();
+          ctx.rotate(st.ang); ctx.strokeStyle = '#9aa7b8'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(34, 0); ctx.stroke();
+          ctx.fillStyle = st.cd < 0.4 ? C.bad : '#5a1520'; ctx.beginPath(); ctx.arc(0, 0, 7, 0, TAU); ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+      if (m.phase === 2) bar(m.x - 80, m.y - SHELL_OUT - 30, 160, 9, m.core.hp / m.core.maxHp, C.bad);
+  }
+  function mkMasteroid(x, y) {
       const shape = [], jag = [];
       for (let i = 0; i < 36; i++) shape.push(rand(0.93, 1.05));
       for (let i = 0; i < 24; i++) jag.push(rand(0.9, 1.06));
       const hp = 16 + 5 * diff();
-      M.mst = {
-        x: 1900, y: 1900, vx: 0, vy: 0, rot: 0, t: 0, phase: 1, bt: 0, shape, jag,
+      return {
+        x, y, vx: 0, vy: 0, rot: 0, t: 0, phase: 1, bt: 0, shape, jag,
         turrets: [0, 1, 2, 3].map((k) => ({ k, x: 0, y: 0, vx: 0, vy: 0, r: 24, hp, maxHp: hp, dead: false, st: 'closed', t: 2.5 + k * 1.3, open: 0, cd: 0.4, ang: 0, flash: 0 })),
-        core: { x: 1900, y: 1900, vx: 0, vy: 0, r: 66, hp: 150 + 40 * diff(), maxHp: 150 + 40 * diff(), dead: false, flash: 0 },
+        core: { x, y, vx: 0, vy: 0, r: 66, hp: 150 + 40 * diff(), maxHp: 150 + 40 * diff(), dead: false, flash: 0 },
         srot: 0, sspin: 0.45, flipT: 7, sturrets: [], rocketT: 5, fxT: 0, fanfare: false, alarm: false,
       };
-      if (G.carry) { ship.x = G.carry.x; ship.y = G.carry.y; ship.ang = G.carry.ang; G.carry = null; }
+  }
+  const MASTEROID_MISSION = {
+    name: 'MASTEROID', type: 'masteroid', world: [3800, 3800], par: 200,
+    brief: 'The master asteroid. Shoot its turrets while their covers are open - closed covers deflect everything.',
+    setup() {
+      M.mst = G.carryMst || mkMasteroid(1900, 1900); G.carryMst = null;
+      M.mst.preview = false;
+      if (G.carry) { ship.x = G.carry.x; ship.y = G.carry.y; ship.ang = G.carry.ang; G.carry = null; M.intro = 2.6; } // opens on a wide shot
       else { ship.x = 1900 - 720; ship.y = 1900; }
       spawnAsts(10, 200, 3600, 700);
     },
@@ -2095,99 +2184,16 @@
     },
     nav: () => (dist(ship, M.mst) > 750 && M.mst.phase !== 3 ? M.mst : null),
     done: () => M.mst.phase === 3 && M.mst.bt > 2.4,
+    // coming straight from Mother Lode: hold a wide shot of ship and boss, then ease in
+    camera: () => (M.intro && mTime < M.intro ? { x: (ship.x + M.mst.x) / 2, y: (ship.y + M.mst.y) / 2 } : null),
+    zoom: () => (M.intro && mTime < M.intro ? clamp((H / 2 - 40) / (dist(ship, M.mst) / 2 + MST_R + 40), 0.4, 1) : 1),
     hud() {
       const m = M.mst;
       if (m.phase !== 1.5) return;
       if (m.bt > 1.4 && m.bt < 4.0) txt('MASTEROID DESTROYED!', W / 2, H / 2 - 150, 52, C.hull, 'center', clamp((4.0 - m.bt) * 2, 0, 1));
       if (m.bt > 4.2) txt('...OR IS IT?', W / 2, H / 2 - 150, 48, C.bad, 'center', Math.floor(m.bt * 5) % 2 ? 1 : 0.45);
     },
-    drawBelow(vis) {
-      const m = M.mst;
-      if (!vis(m, 700) || m.phase === 3 && m.bt > 0.6) return;
-      ctx.save(); ctx.translate(m.x, m.y);
-      // the core: red and alive, dark when it "dies", lit again as the shell returns
-      let glowK = 1;
-      if (m.phase === 1.5) glowK = m.bt < 1 ? 1 - m.bt : m.bt < 4.6 ? 0 : clamp((m.bt - 4.6) / 1.5, 0, 1);
-      if (m.phase === 3) glowK = 1 - m.bt / 0.6;
-      const cr = m.phase === 1 ? 50 : m.core.r;
-      const flick = 0.75 + 0.25 * Math.sin(m.t * 6);
-      ctx.fillStyle = m.core.flash > 0 ? '#ffffff' : 'rgb(' + Math.round(40 + 215 * glowK * flick) + ',' + Math.round(40 + 60 * glowK) + ',' + Math.round(40 + 20 * glowK) + ')';
-      if (glowK > 0.05) glow('#ff4a2a', 40 * glowK);
-      ctx.beginPath(); ctx.arc(0, 0, cr, 0, TAU); ctx.fill(); noGlow();
-      ctx.strokeStyle = '#2a1410'; ctx.lineWidth = 4; ctx.stroke();
-      if (m.phase === 1) {
-        // the great rock, with four turret bays
-        ctx.save(); ctx.rotate(m.rot);
-        ctx.beginPath();
-        for (let i = 0; i < m.shape.length; i++) { const a = i / m.shape.length * TAU, r = MST_R * m.shape[i]; if (i) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
-        ctx.closePath();
-        const g = ctx.createRadialGradient(-80, -80, 20, 0, 0, MST_R);
-        g.addColorStop(0, '#5b4c40'); g.addColorStop(1, '#241d18');
-        ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#a08a70'; ctx.lineWidth = 3; ctx.stroke();
-        // the central eye
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.strokeStyle = '#120a08'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(0, 0, 56, 0, TAU); ctx.stroke();
-        ctx.fillStyle = m.core.flash > 0 ? '#fff' : 'rgba(255,' + Math.round(70 + 60 * flick) + ',40,0.85)'; glow('#ff4a2a', 24); ctx.beginPath(); ctx.arc(0, 0, 44, 0, TAU); ctx.fill(); noGlow();
-        for (const tr of m.turrets) {
-          ctx.save(); ctx.rotate(Math.PI / 4 + tr.k * Math.PI / 2); ctx.translate(MST_R - 34, 0);
-          ctx.fillStyle = '#0d0907'; ctx.fillRect(-30, -30, 60, 60);
-          if (tr.dead) {
-            ctx.fillStyle = '#2a2420'; ctx.beginPath(); ctx.arc(0, 0, 18, 0, TAU); ctx.fill();
-            if (Math.random() < 0.3) addParts(tr.x, tr.y, 1, '#6b7280', 30, 0.8, 4);
-          } else {
-            ctx.rotate(-(m.rot + Math.PI / 4 + tr.k * Math.PI / 2)); // turret faces the ship in world space
-            ctx.rotate(tr.ang);
-            ctx.fillStyle = tr.flash > 0 ? '#fff' : '#3a1218'; ctx.strokeStyle = C.bad; ctx.lineWidth = 2.5; glow(C.bad, tr.open > 0.5 ? 12 : 0);
-            ctx.beginPath(); ctx.arc(0, 0, 18, 0, TAU); ctx.fill(); ctx.stroke();
-            ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(18 + 16 * tr.open, 0); ctx.stroke(); noGlow();
-            ctx.rotate(-tr.ang); ctx.rotate(m.rot + Math.PI / 4 + tr.k * Math.PI / 2);
-            // two cover doors slide apart along the rim
-            const o = tr.open * 30;
-            ctx.fillStyle = '#4a3d33'; ctx.strokeStyle = tr.open < 0.05 ? '#cfd6e4' : '#a08a70'; ctx.lineWidth = 2.5;
-            ctx.fillRect(-30, -30 - o, 60, 30); ctx.strokeRect(-30, -30 - o, 60, 30);
-            ctx.fillRect(-30, o, 60, 30); ctx.strokeRect(-30, o, 60, 30);
-            ctx.strokeStyle = 'rgba(207,214,228,0.5)'; ctx.lineWidth = 1.5;
-            ctx.beginPath(); ctx.moveTo(-24, -6 - o); ctx.lineTo(24, -6 - o); ctx.moveTo(-24, 6 + o); ctx.lineTo(24, 6 + o); ctx.stroke();
-            if (tr.st === 'opening' || (tr.st === 'closed' && tr.t < 0.6)) { ctx.fillStyle = Math.floor(stateT * 10) % 2 ? C.eng : '#5a4a10'; ctx.fillRect(-4, -34, 8, 6); }
-          }
-          ctx.restore();
-          if (!tr.dead) bar(tr.x - 22, tr.y - 44, 44, 5, tr.hp / tr.maxHp, C.bad);
-        }
-        ctx.restore();
-      } else if (m.phase === 1.5 || m.phase === 2) {
-        // the two shell chunks: flung out with the blast, then hooked back on
-        let off = 0;
-        if (m.phase === 1.5) off = m.bt < 1.2 ? m.bt / 1.2 * 520 : m.bt < 4.2 ? 520 : 520 * Math.pow(1 - clamp((m.bt - 4.2) / 2.0, 0, 1), 2);
-        for (let k = 0; k < 2; k++) {
-          const ph = m.srot + k * Math.PI;
-          ctx.save(); ctx.translate(Math.cos(ph) * off, Math.sin(ph) * off);
-          // hooks: bars from the core out to the shell
-          if (off < 40) {
-            ctx.strokeStyle = '#8f9cb5'; ctx.lineWidth = 10;
-            for (const s of [-0.38, 0.38]) { ctx.beginPath(); ctx.moveTo(Math.cos(ph + s) * (m.core.r - 6), Math.sin(ph + s) * (m.core.r - 6)); ctx.lineTo(Math.cos(ph + s) * (SHELL_IN + 8), Math.sin(ph + s) * (SHELL_IN + 8)); ctx.stroke(); }
-          }
-          ctx.beginPath();
-          const n = 12;
-          for (let i = 0; i <= n; i++) { const a = ph - SHELL_HALF + (2 * SHELL_HALF) * i / n, r = SHELL_OUT * m.jag[(i + k * 12) % 24]; const p = [Math.cos(a) * r, Math.sin(a) * r]; if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
-          for (let z = 1; z <= 3; z++) { const a = ph + SHELL_HALF + (z % 2 ? 0.08 : -0.02), r = SHELL_OUT - (SHELL_OUT - SHELL_IN) * z / 4; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
-          for (let i = n; i >= 0; i--) { const a = ph - SHELL_HALF + (2 * SHELL_HALF) * i / n; ctx.lineTo(Math.cos(a) * SHELL_IN, Math.sin(a) * SHELL_IN); }
-          for (let z = 1; z <= 3; z++) { const a = ph - SHELL_HALF + (z % 2 ? -0.08 : 0.02), r = SHELL_IN + (SHELL_OUT - SHELL_IN) * z / 4; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
-          ctx.closePath();
-          ctx.fillStyle = '#3b3029'; ctx.fill(); ctx.strokeStyle = '#a08a70'; ctx.lineWidth = 3; ctx.stroke();
-          ctx.restore();
-        }
-        // encased turrets
-        if (m.phase === 2) for (const st of m.sturrets) {
-          ctx.save(); ctx.translate(st.x - m.x, st.y - m.y);
-          ctx.fillStyle = '#2a221c'; ctx.strokeStyle = '#6e5f50'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 20, 0, TAU); ctx.fill(); ctx.stroke();
-          ctx.rotate(st.ang); ctx.strokeStyle = '#9aa7b8'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(34, 0); ctx.stroke();
-          ctx.fillStyle = st.cd < 0.4 ? C.bad : '#5a1520'; ctx.beginPath(); ctx.arc(0, 0, 7, 0, TAU); ctx.fill();
-          ctx.restore();
-        }
-      }
-      ctx.restore();
-      if (m.phase === 2) bar(m.x - 80, m.y - SHELL_OUT - 30, 160, 9, m.core.hp / m.core.maxHp, C.bad);
-    },
+    drawBelow(vis) { drawMasteroid(M.mst, vis); }
   };
 
   const MISSIONS = [
@@ -2374,7 +2380,7 @@
     G.score += results.total;
     // a mission that leads straight into the next (Mother Lode into Masteroid) skips the results screen
     const next = MISSIONS[G.mi + 1];
-    if (def.chain && next && next.type === 'masteroid') { G.carry = { x: ship.x, y: ship.y, ang: ship.ang }; G.skipBrief = true; nextMission(); return; }
+    if (def.chain && next && next.type === 'masteroid') { G.carry = { x: ship.x, y: ship.y, ang: ship.ang }; G.carryMst = M.preview || null; G.skipBrief = true; nextMission(); return; }
     Sfx.fanfare();
     setState('results');
   }
@@ -2635,7 +2641,7 @@
       // its cannon shots, and sticks with a target rather than flitting between them.
       // On missions won by fighting it works the objective; elsewhere it is slower still.
       const combat = ['battle', 'boss', 'maw', 'escort', 'moon', 'final', 'masteroid'].includes(M.def.type);
-      const onScreen = (t) => t.x > cam.x + 10 && t.x < cam.x + W - 10 && t.y > cam.y + 10 && t.y < cam.y + H - 10;
+      const onScreen = (t) => { const p = toScreen(t.x, t.y); return p[0] > 10 && p[0] < W - 10 && p[1] > 10 && p[1] < H - 10; };
       let tgt = null, isEnemy = false, best = Infinity, valuable = false;
       const pri = M.def.autoTarget && M.def.autoTarget();
       if (pri) { tgt = pri; isEnemy = true; valuable = true; best = 0; }
@@ -2665,8 +2671,8 @@
       M.aiReact = Math.max(0, (M.aiReact || 0) - dt);
       const td = tgt ? dist(tgt, ship) : 9999;
       const lead = tgt ? td / 950 : 0; // aim where the target will be (shots inherit 40% of the ship's velocity)
-      const px = tgt ? tgt.x + ((tgt.vx || 0) - ship.vx * 0.4) * lead - cam.x : ship.x - cam.x + Math.cos(ship.ang) * 150;
-      const py = tgt ? tgt.y + ((tgt.vy || 0) - ship.vy * 0.4) * lead - cam.y : ship.y - cam.y + Math.sin(ship.ang) * 150;
+      const aimW = tgt ? [tgt.x + ((tgt.vx || 0) - ship.vx * 0.4) * lead, tgt.y + ((tgt.vy || 0) - ship.vy * 0.4) * lead] : [ship.x + Math.cos(ship.ang) * 150, ship.y + Math.sin(ship.ang) * 150];
+      const [px, py] = toScreen(aimW[0], aimW[1]);
       // the reticle travels at a hand's pace across the screen, not instantly
       if (M.aiReact <= 0) {
         const speed = combat ? 1100 : 650, ddx = px - cross.x, ddy = py - cross.y, dd = Math.hypot(ddx, ddy);
@@ -2689,7 +2695,7 @@
       } else M.aiShot = null;
     }
     cross.x = clamp(cross.x, 8, W - 8); cross.y = clamp(cross.y, 8, H - 8);
-    const ax = cross.x + cam.x, ay = cross.y + cam.y;
+    const [ax, ay] = toWorld(cross.x, cross.y);
     ship.turretAng = Math.atan2(ay - ship.y, ax - ship.x);
     if (fire) { const sh = gunAuto && M.aiShot; fireCannon(sh ? sh.x : ax, sh ? sh.y : ay, rate); }
     if (torp) fireTorpedo(ax, ay, gunAuto ? ship.autoTorpMul : 1, gunAuto && ship.autoTgt && !ship.autoTgt.dead ? ship.autoTgt : null);
@@ -3117,6 +3123,8 @@
     shots = shots.filter((s) => s.life > 0);
     pickups = pickups.filter((p) => p.life > 0);
 
+    const zt = M.def.zoom ? M.def.zoom() : 1;
+    zoom = lerp(zoom, zt, Math.min(1, dt * 1.6));
     if (M.doneT > 0) {
       // during the jump the camera rides with the ship, even past the edge of the map
       cam.x = lerp(cam.x, ship.x - W / 2, Math.min(1, dt * 3)); cam.y = lerp(cam.y, ship.y - H / 2, Math.min(1, dt * 3));
@@ -3277,8 +3285,10 @@
   function drawWorld() {
     ctx.save();
     const sx = shake ? rand(-shake, shake) * 0.5 : 0, sy = shake ? rand(-shake, shake) * 0.5 : 0;
-    ctx.translate(-cam.x + sx, -cam.y + sy);
-    const vis = (o, r) => o.x > cam.x - r && o.x < cam.x + W + r && o.y > cam.y - r && o.y < cam.y + H + r;
+    // the view can zoom out about the centre of the screen (used for big reveals)
+    ctx.translate(W / 2, H / 2); ctx.scale(zoom, zoom); ctx.translate(-W / 2 - cam.x + sx, -H / 2 - cam.y + sy);
+    const hw = W / 2 / zoom, hh = H / 2 / zoom, vcx = cam.x + W / 2, vcy = cam.y + H / 2;
+    const vis = (o, r) => Math.abs(o.x - vcx) < hw + r && Math.abs(o.y - vcy) < hh + r;
 
     // world border
     ctx.strokeStyle = 'rgba(255,90,79,0.5)'; ctx.lineWidth = 3; ctx.setLineDash([18, 14]);
