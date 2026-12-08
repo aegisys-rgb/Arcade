@@ -49,14 +49,18 @@ Sixteen missions, then it loops harder:
 
 13. **Tunnel Vision** - find the way out of a maze of tunnels inside a hollow
     asteroid, generated fresh each time. Walls scrape the hull; red gates open
-    when the gunner shoots their switch; cracked walls give way to a torpedo.
-    A map fills in as you explore, and the engineer's pulse pings the tunnels.
+    when the gunner shoots their switch; wall-mounted turrets guard the
+    tunnels. Some dead ends are traps: the door slams shut behind you, turrets
+    open fire, and the door has to be shot down to escape. A map fills in as
+    you explore, and the engineer's pulse pings the tunnels.
 14. **Hot Mess** - an asteroid run where molten rocks chase the ship. Their heat
     drains boost, builds cannon heat, makes the shield flicker and finally
     starts a meltdown that damages the hull. Broken hot rocks leave cold pieces.
 15. **Mother Lode** - orbit a giant ore asteroid and drill its six veins: the
     pilot holds B3 over a vein, the drill locks the ship in place while it
-    mines, and the crew defends it. Then the crust blasts away to reveal
+    mines, and raiders close in from every side. Each load then has to be
+    flown out to a freighter on a distant orbit and transferred (hold B3 at its
+    dock, which brings another raid) before the next vein. Then the crust blasts away to reveal
     Masteroid, and the fight starts straight away.
 16. **Masteroid** - boss, designed by Elliot. A great asteroid with four turret
     bays whose covers are invincible: shots bounce off while they are shut, so

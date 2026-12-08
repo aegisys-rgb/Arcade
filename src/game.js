@@ -213,10 +213,10 @@
     escort: ['Stay near the rear. The big gun covers the front.', 'Hunt what slips in behind. You cannot hurt the armada.', 'Watch our own shield - the armada has its own.'],
     dark: ['Blue arrows lead to energy. More light, safer flying.', 'Hot meteors glow. Shoot what you can see.', 'Keep the shield facing the way we fly.'],
     moon: ['Ride the orbit to whichever base is under attack.', 'Kill the bombers before they reach the domes.', 'Never touch the surface. Pulse when they swarm.'],
-    maze: ['Brake into corners. Walls scrape the hull.', 'Shoot switches to open red gates. Torpedo cracked walls.', 'Pulse pings the map. Shield the wall we brush.'],
+    maze: ['Brake into corners. Dead ends may be traps.', 'Shoot switches to open red gates, and doors to escape traps.', 'Pulse pings the map. Shield the wall we brush.'],
     hot: ['Outrun the hot rocks or lead them to the gunner.', 'Break hot rocks - the pieces are cold.', 'Heat makes the shield flicker. Pulse a hot crowd.'],
     masteroid: ['Keep moving. Never touch the rock.', 'Shoot turrets only while their covers are open.', 'Shield the open turrets. Pulse the rocket rocks.'],
-    mine: ['Hold B3 over a vein to drill. The drill holds us.', 'We cannot move while drilling. Cover us.', 'Shield the side the raiders come from.'],
+    mine: ['Hold B3 to drill, then B3 again to dock at the freighter.', 'Every drill and every docking brings a raid.', 'Shield the side the raiders come from.'],
     final: ['Keep moving - sit still and missiles lock on.', 'Kill the six cannons. Shoot down missiles.', 'Save the pulse for the generator room.'],
     boss: ['Circle it. Never stop moving.', 'Kill the 4 turrets, then the core.', 'Shield toward the dreadnought. Pulse the drones.'],
   };
@@ -1322,13 +1322,63 @@
       M.switches.push({ x: cen.x, y: cen.y, vx: 0, vy: 0, r: 18, dead: false, gate, cell: best });
       mzSet(e, 2);
     }
-    // cracked walls: optional shortcuts for a torpedo
-    let cracked = 0, tries = 0;
-    while (cracked < 12 && tries++ < 400) {
-      const r = Math.floor(Math.random() * rows), c = Math.floor(Math.random() * cols);
-      const e = Math.random() < 0.5 ? (c > 0 ? ['v', r, c] : null) : (r > 0 ? ['h', r, c] : null);
-      if (e && mzGet(e) === 1) { mzSet(e, 3); cracked++; }
+    // trap chambers: dead ends off the main route. Fly in and the door slams shut behind you,
+    // turrets in the walls open fire, and the door has to be shot down to get out.
+    M.traps = []; M.wts = [];
+    const used = new Set([sr * cols, ek, ...M.switches.map((w) => w.cell)]);
+    const ends = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const k = r * cols + c;
+      if (used.has(k) || onPath.has(k) || c < 2) continue;
+      const nb = mzNeighbours(r, c, true);
+      if (nb.length === 1) ends.push([r, c, nb[0]]);
     }
+    ends.sort(() => Math.random() - 0.5);
+    for (const [r, c, [a, b]] of ends.slice(0, 3)) {
+      const edge = mzEdge(r, c, a, b), cen = mzCentre(r, c);
+      const trap = { r, c, edge, cx: cen.x, cy: cen.y, sprung: false, done: false, hp: 18 + 6 * diff(), maxHp: 18 + 6 * diff(), flash: 0 };
+      M.traps.push(trap);
+      used.add(r * cols + c);
+      // turrets on the chamber's solid walls
+      for (const side of mzSolidSides(r, c).slice(0, 3)) M.wts.push(mzWallTurret(r, c, side, trap));
+    }
+    // more wall turrets scattered through the tunnels
+    let placed = 0, tries = 0;
+    while (placed < 9 + 2 * diff() && tries++ < 300) {
+      const r = Math.floor(Math.random() * rows), c = 2 + Math.floor(Math.random() * (cols - 2));
+      if (used.has(r * cols + c)) continue;
+      const sides = mzSolidSides(r, c);
+      if (!sides.length) continue;
+      M.wts.push(mzWallTurret(r, c, pick(sides), null)); used.add(r * cols + c); placed++;
+    }
+  }
+  function mzSolidSides(r, c) {
+    const z = M.mz, out = [];
+    if (z.h[r][c] === 1) out.push('n');
+    if (z.h[r + 1][c] === 1) out.push('s');
+    if (z.v[r][c] === 1) out.push('w');
+    if (z.v[r][c + 1] === 1) out.push('e');
+    return out.sort(() => Math.random() - 0.5);
+  }
+  function mzWallTurret(r, c, side, trap) {
+    const z = M.mz, C2 = z.C, inset = z.T / 2 + 14;
+    const cx = (c + 0.5) * C2, cy = (r + 0.5) * C2, off = trap ? rand(-0.25, 0.25) * C2 : 0;
+    const p = { n: [cx + off, r * C2 + inset], s: [cx + off, (r + 1) * C2 - inset], w: [c * C2 + inset, cy + off], e: [(c + 1) * C2 - inset, cy + off] }[side];
+    const face = { n: Math.PI / 2, s: -Math.PI / 2, w: 0, e: Math.PI }[side];
+    const hp = 10 + 3 * diff();
+    return { x: p[0], y: p[1], vx: 0, vy: 0, r: 18, face, ang: face, hp, maxHp: hp, dead: false, cd: rand(0.5, 1.5), trap, cell: r * z.cols + c, flash: 0 };
+  }
+  function mzDoorTarget(t) {
+    const e = t.edge, C2 = M.mz.C;
+    const x = e[0] === 'h' ? (e[2] + 0.5) * C2 : e[2] * C2, y = e[0] === 'h' ? e[1] * C2 : (e[1] + 0.5) * C2;
+    if (!t.target) t.target = { x, y, vx: 0, vy: 0, r: 40, dead: false }; // one object, so the AI keeps its aim
+    t.target.dead = t.done;
+    return t.target;
+  }
+  function mzSight(a, b) {
+    const n = Math.ceil(dist(a, b) / 40);
+    for (let i = 1; i < n; i++) { const t = i / n, x = lerp(a.x, b.x, t), y = lerp(a.y, b.y, t); for (const R of mzRects(x, y)) if (x > R.x0 && x < R.x1 && y > R.y0 && y < R.y1) return false; }
+    return true;
   }
   // the solid rectangles around a point: the four sides of its cell and the corner posts
   function mzRects(x, y) {
@@ -1369,14 +1419,14 @@
   }
   const MAZE_MISSION = {
     name: 'TUNNEL VISION', type: 'maze', world: [3600, 2400], par: 150,
-    brief: 'Find the way out of a maze of tunnels inside a hollow asteroid. The map fills in as you go.',
+    brief: 'Find the way out of a maze of tunnels inside a hollow asteroid. Watch the walls - and the dead ends.',
     setup() {
       const C2 = diffIdx === 0 ? 340 : 300, cols = 12, rows = 8;
       mzBuild(cols, rows, C2);
       world.w = cols * C2; world.h = rows * C2;
       const s = mzCentre(M.mz.start[0], M.mz.start[1]); ship.x = s.x; ship.y = s.y;
       const e = mzCentre(M.mz.exit[0], M.mz.exit[1]); M.gate = { x: e.x, y: e.y, r: 70 };
-      const n = Math.round((10 + 3 * diff()) * D().foes);
+      const n = Math.round((18 + 4 * diff()) * D().foes);
       for (let i = 0; i < n; i++) {
         const r = Math.floor(Math.random() * rows), c = 3 + Math.floor(Math.random() * (cols - 3)), p = mzCentre(r, c);
         mkEnemy(Math.random() < 0.75 ? 'drone' : 'fighter', p.x + rand(-60, 60), p.y + rand(-60, 60), { dormant: true });
@@ -1395,6 +1445,42 @@
         if (e.dormant && dist(e, ship) < 480) e.dormant = false;
         if (!e.dormant) mzCollide(e, e.r);
       }
+      for (const t of M.traps) {
+        t.flash = Math.max(0, t.flash - dt);
+        if (!t.sprung && Math.hypot(ship.x - t.cx, ship.y - t.cy) < z.C * 0.3 && M.doneT === 0) {
+          t.sprung = true; mzSet(t.edge, 4); shake = 14; Sfx.boom(0.6); Sfx.alarm();
+          toast = "IT'S A TRAP! SHOOT THE DOOR"; toastT = 2.5;
+        }
+      }
+      for (const w of M.wts) {
+        w.flash = Math.max(0, w.flash - dt);
+        if (w.dead || (w.trap && !w.trap.sprung)) continue;
+        const d = dist(w, ship);
+        if (d > 700) continue;
+        const want = Math.atan2(ship.y - w.y, ship.x - w.x);
+        if (Math.abs(angDiff(want, w.face)) > 1.35) continue; // cannot turn into its own wall
+        w.ang = turnTo(w.ang, want, 3 * dt);
+        w.cd -= dt;
+        if (w.cd <= 0 && mzSight(w, ship)) {
+          const sp = 330 + 25 * diff();
+          bullets.push({ x: w.x + Math.cos(w.ang) * 24, y: w.y + Math.sin(w.ang) * 24, vx: Math.cos(w.ang) * sp, vy: Math.sin(w.ang) * sp, life: 2.5 });
+          w.cd = (w.trap ? 0.9 : 1.4) * D().fire + rand(0, 0.4);
+        }
+      }
+      // fresh drones keep filtering in from the unexplored dark
+      M.spawnT = (M.spawnT === undefined ? 12 : M.spawnT) - dt;
+      if (M.spawnT <= 0) {
+        M.spawnT = 11 - Math.min(4, diff() * 2);
+        if (enemies.filter((e) => !e.dormant).length < Math.round((6 + diff()) * D().foes)) {
+          const cands = [];
+          for (let r = 0; r < z.rows; r++) for (let c = 0; c < z.cols; c++) { const p = mzCentre(r, c), d = dist(p, ship); if (d > z.C * 2.2 && d < z.C * 3.6) cands.push(p); }
+          if (cands.length) { const p = pick(cands); mkEnemy('drone', p.x, p.y); mkEnemy('drone', p.x + 30, p.y + 30); }
+        }
+      }
+    },
+    autoTarget() {
+      for (const t of M.traps) if (t.sprung && !t.done && Math.hypot(ship.x - t.cx, ship.y - t.cy) < M.mz.C * 0.6) return mzDoorTarget(t);
+      return null;
     },
     blocks(x, y) { for (const R of mzRects(x, y)) if (x > R.x0 && x < R.x1 && y > R.y0 && y < R.y1) return true; return false; },
     shotHit(s) {
@@ -1404,16 +1490,24 @@
         explode(sw.x, sw.y, 0.4, C.eng); addText(sw.x, sw.y - 30, 'GATE OPEN', C.hull); Sfx.shieldUp();
         return sw;
       }
+      for (const w of M.wts) {
+        if (w.dead || Math.hypot(s.x - w.x, s.y - w.y) > w.r + 6) continue;
+        w.hp -= s.dmg; w.flash = 0.08;
+        if (w.hp <= 0) { w.dead = true; explode(w.x, w.y, 0.6, C.bad); addScore(200 * (1 + G.loop), w.x, w.y); }
+        return w;
+      }
       for (const R of mzRects(s.x, s.y)) {
-        if (!(s.x > R.x0 && s.x < R.x1 && s.y > R.y0 && s.y < R.y1) || R.kind !== 3) continue;
-        if (s.torp) { mzSet(R.edge, 0); explode((R.x0 + R.x1) / 2, (R.y0 + R.y1) / 2, 0.8, '#c9a27a'); addText(s.x, s.y - 30, 'WALL DOWN', C.hull); }
-        else addParts(s.x, s.y, 4, '#c9a27a', 100, 0.3, 2);
+        if (!(s.x > R.x0 && s.x < R.x1 && s.y > R.y0 && s.y < R.y1) || R.kind !== 4) continue;
+        const t = M.traps.find((q) => q.edge[0] === R.edge[0] && q.edge[1] === R.edge[1] && q.edge[2] === R.edge[2]);
+        if (!t) return false;
+        t.hp -= s.dmg; t.flash = 0.08;
+        if (t.hp <= 0) { t.done = true; mzSet(t.edge, 0); explode((R.x0 + R.x1) / 2, (R.y0 + R.y1) / 2, 1, C.eng); addText(s.x, s.y - 30, 'DOOR DOWN', C.hull); Sfx.shieldUp(); }
         return R;
       }
       return false;
     },
     pulse() { mzReveal(ship.x, ship.y, M.mz.C * 4.5); toast = 'SONAR PING'; toastT = 1.2; },
-    lockables: () => M.switches.filter((s) => !s.dead && M.mz.known.has(s.cell)),
+    lockables: () => M.switches.filter((s) => !s.dead && M.mz.known.has(s.cell)).concat(M.wts.filter((w) => !w.dead && (!w.trap || w.trap.sprung) && dist(w, ship) < 700 && mzSight(w, ship))),
     objective: () => 'FIND THE WAY OUT' + (M.gates.some((g) => !g.open) ? '   RED GATES: SHOOT THEIR SWITCHES' : ''),
     nav: () => (M.mz.known.has(M.mz.exit[0] * M.mz.cols + M.mz.exit[1]) ? M.gate : null),
     done: () => dist(ship, M.gate) < M.gate.r,
@@ -1426,7 +1520,7 @@
         if (!z.known.has(r * z.cols + c)) continue;
         const x = x0 + c * s, y = y0 + r * s;
         ctx.fillStyle = '#2a2a34'; ctx.fillRect(x, y, s, s);
-        const line = (v, ax, ay, bx, by) => { if (!v) return; ctx.strokeStyle = v === 2 ? C.bad : v === 3 ? '#a58a6a' : '#cfd6e4'; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); };
+        const line = (v, ax, ay, bx, by) => { if (!v) return; ctx.strokeStyle = v === 2 ? C.bad : v === 4 ? C.eng : '#cfd6e4'; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); };
         line(z.h[r][c], x, y, x + s, y); line(z.h[r + 1][c], x, y + s, x + s, y + s);
         line(z.v[r][c], x, y, x, y + s); line(z.v[r][c + 1], x + s, y, x + s, y + s);
       }
@@ -1443,6 +1537,14 @@
       ctx.fillStyle = 'rgba(120,100,80,0.08)';
       for (let r = r0; r < r1; r++) for (let c = c0; c < c1; c++) for (let k = 0; k < 4; k++) { const sx = (c * 7919 + r * 104729 + k * 1543) % 97 / 97; ctx.fillRect(c * C2 + sx * C2, r * C2 + ((k * 37 + c * 13 + r * 29) % 89) / 89 * C2, 6, 4); }
       const wall = (x0, y0, x1, y1, v) => {
+        if (v === 4) { // a trap door, slammed shut
+          const t = M.traps.find((q) => Math.abs(((q.edge[0] === 'h' ? (q.edge[2] + 0.5) : q.edge[2]) * C2) - (x0 + x1) / 2) < 2 && Math.abs(((q.edge[0] === 'h' ? q.edge[1] : (q.edge[1] + 0.5)) * C2) - (y0 + y1) / 2) < 2);
+          ctx.fillStyle = t && t.flash > 0 ? '#ffffff' : '#5a4a1a'; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+          ctx.strokeStyle = C.eng; ctx.lineWidth = 3; ctx.strokeRect(x0 + 2, y0 + 2, x1 - x0 - 4, y1 - y0 - 4);
+          ctx.lineWidth = 2; for (let k = 1; k < 6; k++) { const hz = x1 - x0 > y1 - y0; ctx.beginPath(); if (hz) { ctx.moveTo(x0 + (x1 - x0) * k / 6, y0 + 4); ctx.lineTo(x0 + (x1 - x0) * k / 6 - 10, y1 - 4); } else { ctx.moveTo(x0 + 4, y0 + (y1 - y0) * k / 6); ctx.lineTo(x1 - 4, y0 + (y1 - y0) * k / 6 - 10); } ctx.stroke(); }
+          if (t) bar((x0 + x1) / 2 - 30, (y0 + y1) / 2 - 4, 60, 8, t.hp / t.maxHp, C.eng);
+          return;
+        }
         if (v === 2) { // energy gate
           ctx.fillStyle = 'rgba(255,90,79,' + (0.45 + 0.25 * Math.sin(stateT * 14)) + ')'; glow(C.bad, 16); ctx.fillRect(x0, y0, x1 - x0, y1 - y0); noGlow();
           ctx.strokeStyle = '#ffd6cf'; ctx.lineWidth = 2; ctx.strokeRect(x0 + 6, y0 + 6, x1 - x0 - 12, y1 - y0 - 12);
@@ -1461,6 +1563,17 @@
       for (let r = r0; r < r1 && r < z.rows; r++) for (let c = c0; c <= c1 && c <= z.cols; c++) if (z.v[r][c]) wall(c * C2 - T / 2, r * C2, c * C2 + T / 2, (r + 1) * C2, z.v[r][c]);
       ctx.fillStyle = '#3a3129';
       for (let r = r0; r <= r1 && r <= z.rows; r++) for (let c = c0; c <= c1 && c <= z.cols; c++) if (mzPost(r, c)) ctx.fillRect(c * C2 - T / 2, r * C2 - T / 2, T, T);
+      for (const w of M.wts) {
+        if (w.x < cam.x - 60 || w.x > cam.x + W + 60 || w.y < cam.y - 60 || w.y > cam.y + H + 60) continue;
+        ctx.save(); ctx.translate(w.x, w.y);
+        ctx.fillStyle = '#2e2721'; ctx.save(); ctx.rotate(w.face); ctx.fillRect(-22, -22, 12, 44); ctx.restore(); // mount on the wall
+        if (w.dead) { ctx.fillStyle = '#1a1410'; ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.fill(); ctx.restore(); continue; }
+        const live = !w.trap || w.trap.sprung;
+        ctx.fillStyle = w.flash > 0 ? '#ffffff' : '#3a1218'; ctx.strokeStyle = live ? C.bad : '#6e5f50'; ctx.lineWidth = 2.5; if (live) glow(C.bad, 8);
+        ctx.beginPath(); ctx.arc(0, 0, 15, 0, TAU); ctx.fill(); ctx.stroke();
+        ctx.rotate(w.ang); ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(live ? 26 : 12, 0); ctx.stroke(); noGlow();
+        ctx.restore();
+      }
       for (const sw of M.switches) {
         if (sw.dead) continue;
         glow(C.eng, 16); ctx.fillStyle = Math.floor(stateT * 3) % 2 ? C.eng : '#7a6a20';
@@ -1485,7 +1598,7 @@
       const n = Math.round((22 + 6 * diff()) * D().foes);
       for (let i = 0; i < n; i++) {
         const a = mkAst(rand(1300, 10400), rand(150, 1650), Math.random() < 0.5 ? 1 : 2);
-        a.hot = true; a.hp = Math.round(a.hp * 1.5); asts.push(a);
+        a.hot = true; a.hp = Math.round(a.hp * 3); asts.push(a);
       }
       for (let i = 0; i < 4 + diff(); i++) mkEnemy('drone', rand(2500, 10000), rand(200, 1600), { dormant: true });
       M.gate = { x: 10700, y: 900, r: 90 };
@@ -1541,7 +1654,18 @@
   // The ship orbits a huge ore asteroid. To mine, the pilot brings the ship over one of six ore veins and
   // holds B3: the drill on its tether bites in and holds the ship there while it mines. Meanwhile rocks
   // and raiders keep coming. With all six mined, the crust blasts away to reveal what is inside.
-  const MINE_TIME = 11, DRILL_REACH = 270;
+  const MINE_TIME = 11, DRILL_REACH = 270, XFER_TIME = 3.5;
+  // raiders close in from every direction at once
+  function lodeRaid(n) {
+    n = Math.max(3, Math.round(n * D().foes));
+    const base = Math.random() * TAU;
+    for (let i = 0; i < n; i++) {
+      const a = base + i * TAU / n, r = rand(820, 950);
+      const x = clamp(ship.x + Math.cos(a) * r, 40, world.w - 40), y = clamp(ship.y + Math.sin(a) * r, 40, world.h - 40);
+      if (Math.hypot(x - M.lode.x, y - M.lode.y) > M.lode.R + 120) mkEnemy(i % 3 === 2 ? 'fighter' : 'drone', x, y);
+    }
+    toast = 'RAIDERS INCOMING'; toastT = 1.8;
+  }
   function lodeDrift(o, dt) {
     const m = M.lode, dx = o.x - m.x, dy = o.y - m.y, r = Math.hypot(dx, dy) || 1;
     const v = 140 * Math.sqrt(650 / Math.max(r, m.R + 20));
@@ -1549,8 +1673,8 @@
   }
   function veinPos(v, out) { const m = M.lode, a = v.ang + m.rot; return { x: m.x + Math.cos(a) * (m.R + (out || 0)), y: m.y + Math.sin(a) * (m.R + (out || 0)), a }; }
   const MINING_MISSION = {
-    name: 'MOTHER LODE', type: 'mine', world: [3800, 3800], par: 170, meteors: 3,
-    brief: 'Drill all six ore veins on a giant asteroid. While the drill holds the ship, the crew must defend it.',
+    name: 'MOTHER LODE', type: 'mine', world: [3800, 3800], par: 280, meteors: 3,
+    brief: 'Drill six ore veins and ferry each load out to the freighter. Raiders hit every stop.',
     chain: true, noJump: true,
     setup() {
       const shape = [];
@@ -1565,6 +1689,8 @@
         rock.lodeOrbit = true; asts.push(rock);
       }
       M.spawnT = 6;
+      M.freighter = { ang: Math.PI * 0.75, R: 1480, spin: 0.05, x: 0, y: 0 };
+      M.cargo = false; M.docked = false; M.xfer = 0; M.delivered = 0; M.dock = { x: 0, y: 0 };
     },
     update(dt) {
       const m = M.lode;
@@ -1575,7 +1701,27 @@
       for (const v of m.veins) { if (v.done) continue; const p = veinPos(v), d = dist(p, ship); if (d < nd) { nd = d; near = v; } }
       M.nearVein = near;
       if (m.drill && (!ship.field || m.drill.done)) m.drill = null;
-      if (!m.drill && near && ship.field) { m.drill = near; Sfx.ui(); }
+      if (!m.drill && near && ship.field && !M.cargo) {
+        m.drill = near; Sfx.ui();
+        if (!near.raided) { near.raided = true; lodeRaid(5 + diff() + m.veins.filter((v) => v.done).length); }
+      }
+      // the freighter: every load of ore has to be delivered before the next vein
+      const f = M.freighter;
+      f.ang += f.spin * dt;
+      f.x = m.x + Math.cos(f.ang) * f.R; f.y = m.y + Math.sin(f.ang) * f.R;
+      const dock = { x: f.x - Math.cos(f.ang) * 110, y: f.y - Math.sin(f.ang) * 110 };
+      M.dock = dock;
+      if (M.cargo && ship.field && dist(dock, ship) < 230 && M.doneT === 0) {
+        if (!M.docked) { M.docked = true; Sfx.ui(); lodeRaid(3 + diff()); }
+        ship.x = lerp(ship.x, dock.x, Math.min(1, dt * 4)); ship.y = lerp(ship.y, dock.y, Math.min(1, dt * 4));
+        ship.vx = -Math.sin(f.ang) * f.spin * f.R; ship.vy = Math.cos(f.ang) * f.spin * f.R;
+        M.xfer += dt / XFER_TIME;
+        if (Math.random() < dt * 20) parts.push({ x: lerp(ship.x, f.x, Math.random()), y: lerp(ship.y, f.y, Math.random()), vx: 0, vy: 0, life: 0.4, max: 0.4, color: '#ffd34d', size: 3 });
+        if (M.xfer >= 1) {
+          M.cargo = false; M.docked = false; M.xfer = 0; M.delivered++;
+          addScore(500 * (1 + G.loop), dock.x, dock.y); addText(dock.x, dock.y - 40, 'ORE DELIVERED', '#ffd34d'); Sfx.pickup();
+        }
+      } else { M.docked = false; M.xfer = Math.max(0, M.xfer - dt * 0.1); }
       if (m.drill) {
         const v = m.drill, hold = veinPos(v, 150);
         ship.x = lerp(ship.x, hold.x, Math.min(1, dt * 4)); ship.y = lerp(ship.y, hold.y, Math.min(1, dt * 4));
@@ -1583,10 +1729,10 @@
         v.prog += dt / MINE_TIME;
         if (Math.random() < dt * 25) { const p = veinPos(v, 4); parts.push({ x: p.x, y: p.y, vx: rand(-120, 120), vy: rand(-120, 120), life: 0.4, max: 0.4, color: pick(['#ffd34d', '#ffb070', '#ffffff']), size: 3 }); }
         if (v.prog >= 1) {
-          v.prog = 1; v.done = true; m.drill = null;
+          v.prog = 1; v.done = true; m.drill = null; M.cargo = true;
           const p = veinPos(v, 10); explode(p.x, p.y, 0.5, '#ffd34d'); addScore(1000 * (1 + G.loop), p.x, p.y); addText(p.x, p.y - 30, 'ORE SECURED', '#ffd34d'); Sfx.pickup();
         }
-      } else if (M.doneT === 0) lodeDrift(ship, dt);
+      } else if (M.doneT === 0 && !M.docked) lodeDrift(ship, dt);
       for (const a of asts) if (a.lodeOrbit) lodeDrift(a, dt);
       // the rock is solid
       const dx = ship.x - m.x, dy = ship.y - m.y, d = Math.hypot(dx, dy) || 1;
@@ -1611,7 +1757,7 @@
           }
         }
       }
-      if (m.veins.every((v) => v.done)) {
+      if (m.veins.every((v) => v.done) && !M.cargo) {
         m.reveal = 0; m.drill = null;
         for (const e of enemies.slice()) killEnemy(e, null);
         bullets.length = 0;
@@ -1622,7 +1768,7 @@
       const m = M.lode;
       const was = m.reveal;
       m.reveal += dt;
-      ship.inv = 1;
+      ship.safeT = 0.2;
       ship.vx *= Math.exp(-2 * dt); ship.vy *= Math.exp(-2 * dt);
       M.fxT = (M.fxT || 0) - dt;
       if (M.fxT <= 0 && m.reveal < 3) {
@@ -1638,11 +1784,12 @@
     objective: () => {
       const m = M.lode;
       if (m.reveal >= 0) return m.reveal < 2.4 ? 'THE CRUST IS BREAKING APART...' : 'SOMETHING IS INSIDE';
-      return 'DRILL THE ORE VEINS  ' + m.veins.filter((v) => v.done).length + '/6' + (m.drill ? '   DRILLING ' + Math.floor(m.drill.prog * 100) + '%' : '');
+      return 'ORE DELIVERED  ' + M.delivered + '/6' + (m.drill ? '   DRILLING ' + Math.floor(m.drill.prog * 100) + '%' : M.docked ? '   TRANSFER ' + Math.floor(M.xfer * 100) + '%' : M.cargo ? '   ORE ABOARD' : '');
     },
     nav: () => {
       const m = M.lode;
       if (m.drill || m.reveal >= 0) return null;
+      if (M.cargo) return M.docked ? null : M.dock;
       let best = null, bd = 1e9;
       for (const v of m.veins) if (!v.done) { const p = veinPos(v), d = dist(p, ship); if (d < bd) { bd = d; best = p; } }
       return best;
@@ -1655,8 +1802,12 @@
         if (m.reveal > 2.6) txt('MASTEROID', W / 2, H / 2 - 150, 64, C.bad, 'center', Math.floor(stateT * 5) % 2 ? 1 : 0.5);
         return;
       }
-      if (!m.drill && M.nearVein) txt('PILOT: HOLD B3 TO DRILL', W / 2, 92, 22, C.pilot, 'center', Math.floor(stateT * 3) % 2 ? 1 : 0.6);
-      else if (m.drill) txt('DRILLING - HOLD B3 - DEFEND THE SHIP!', W / 2, 92, 18, '#ffd34d');
+      const blinkA = Math.floor(stateT * 3) % 2 ? 1 : 0.6;
+      if (m.drill) txt('DRILLING - HOLD B3 - DEFEND THE SHIP!', W / 2, 92, 18, '#ffd34d');
+      else if (M.docked) txt('DOCKED - HOLD B3 - TRANSFERRING ORE', W / 2, 92, 18, '#ffd34d');
+      else if (M.cargo && dist(M.dock, ship) < 230) txt('PILOT: HOLD B3 TO DOCK', W / 2, 92, 22, C.pilot, 'center', blinkA);
+      else if (M.cargo) txt('ORE ABOARD - TAKE IT TO THE FREIGHTER', W / 2, 92, 18, '#ffd34d', 'center', blinkA);
+      else if (M.nearVein) txt('PILOT: HOLD B3 TO DRILL', W / 2, 92, 22, C.pilot, 'center', blinkA);
     },
     drawBelow(vis) {
       const m = M.lode;
@@ -1709,8 +1860,26 @@
       ctx.restore();
     },
     drawAbove() {
-      // the mining drill on its tether, dangling toward the rock
       const m = M.lode;
+      // the ore freighter on its distant orbit
+      const f = M.freighter;
+      if (m.reveal < 0 && Math.abs(f.x - cam.x - W / 2) < W && Math.abs(f.y - cam.y - H / 2) < H) {
+        ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.ang + Math.PI / 2);
+        ctx.fillStyle = '#1d2a33'; ctx.strokeStyle = '#9fe8ff'; ctx.lineWidth = 2.5; glow('#9fe8ff', 8);
+        ctx.fillRect(-130, -36, 260, 72); ctx.strokeRect(-130, -36, 260, 72); noGlow();
+        ctx.fillStyle = '#2c3d4a';
+        for (let k = 0; k < 5; k++) { ctx.fillRect(-118 + k * 48, -28, 40, 56); ctx.strokeRect(-118 + k * 48, -28, 40, 56); }
+        ctx.fillStyle = '#9fe8ff'; ctx.fillRect(-150, -18, 20, 36); ctx.fillStyle = 'rgba(255,190,110,' + (0.6 + 0.4 * Math.sin(stateT * 20)) + ')'; ctx.fillRect(-170, -10, 20, 20);
+        ctx.restore();
+        if (M.cargo) {
+          const d0 = M.dock;
+          ctx.strokeStyle = C.hull; ctx.lineWidth = 2; ctx.setLineDash([8, 8]); ctx.lineDashOffset = -stateT * 30;
+          ctx.beginPath(); ctx.arc(d0.x, d0.y, 230, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+          if (M.docked) { ctx.lineWidth = 6; glow(C.hull, 12); ctx.beginPath(); ctx.arc(d0.x, d0.y, 60, -Math.PI / 2, -Math.PI / 2 + TAU * M.xfer); ctx.stroke(); noGlow(); }
+          txt('FREIGHTER DOCK', d0.x, d0.y - 245, 12, C.hull);
+        }
+      }
+      // the mining drill on its tether, dangling toward the rock
       if (m.reveal >= 0 || state === 'gameover') return;
       const toward = Math.atan2(m.y - ship.y, m.x - ship.x);
       let ex, ey;
@@ -1810,7 +1979,7 @@
         }
       } else if (m.phase === 1.5) {
         // it blasts apart... the core darkens... you had won. Or had you?
-        m.bt += dt; ship.inv = 1;
+        m.bt += dt; ship.safeT = 0.2;
         m.vx *= Math.exp(-2 * dt); m.vy *= Math.exp(-2 * dt);
         m.fxT -= dt;
         if (m.fxT <= 0 && m.bt < 1.6) { m.fxT = 0.1; explode(m.x + rand(-MST_R, MST_R), m.y + rand(-MST_R, MST_R), rand(0.7, 1.4), pick([C.bad, '#ff8a3c', '#ffd29a'])); }
@@ -1848,7 +2017,7 @@
           }
         }
       } else {
-        m.bt += dt; ship.inv = 1;
+        m.bt += dt; ship.safeT = 0.2;
         m.fxT -= dt;
         if (m.fxT <= 0 && m.bt < 1.8) { m.fxT = 0.07; explode(m.x + rand(-260, 260), m.y + rand(-260, 260), rand(0.8, 1.8), pick([C.bad, C.eng, '#ffffff', '#ff8a3c'])); }
       }
@@ -2233,7 +2402,7 @@
     if (ship.shield <= 0) { ship.shield = 0; ship.shieldOn = false; Sfx.shieldDown(); addText(ship.x, ship.y - 60, 'SHIELD DOWN', C.bad); }
   }
   function hurt(dmg) {
-    if (ship.inv > 0 || state !== 'play' || M.doneT > 0) return;
+    if (ship.inv > 0 || ship.safeT > 0 || state !== 'play' || M.doneT > 0) return;
     dmg *= D().dmg;
     ship.hull -= dmg; ship.inv = 0.5; shake = Math.max(shake, 12);
     stats.hullLost += dmg;
@@ -2929,6 +3098,7 @@
     if (paused) return;
     mTime += dt;
     ship.inv = Math.max(0, ship.inv - dt);
+    ship.safeT = Math.max(0, (ship.safeT || 0) - dt);
     if (M.doneT > 0) updateJump(dt);
     else { updatePilot(dt); updateGunner(dt); updateEngineer(dt); }
     if (M.def.update) M.def.update(dt);
