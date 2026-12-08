@@ -16,7 +16,7 @@ is on, and the hull is shared, so the crew has to talk to each other.
 Difficulty (Easy / Normal / Hard) is chosen on the title screen with either
 stick, left or right, and is remembered. Harder settings score more.
 
-Fifteen missions so far, then it loops harder:
+Sixteen missions, then it loops harder:
 
 1. **The Belt** - asteroid run to a jump gate.
 2. **Mayday** - pull 5 escape pods aboard with the attractor field.
@@ -53,11 +53,18 @@ Fifteen missions so far, then it loops harder:
     A map fills in as you explore, and the engineer's pulse pings the tunnels.
 14. **Hot Mess** - an asteroid run where molten rocks chase the ship. Their heat
     drains boost, builds cannon heat, makes the shield flicker and finally
-    cooks the hull. Broken hot rocks leave cold pieces.
+    starts a meltdown that damages the hull. Broken hot rocks leave cold pieces.
 15. **Mother Lode** - orbit a giant ore asteroid and drill its six veins: the
     pilot holds B3 over a vein, the drill locks the ship in place while it
     mines, and the crew defends it. Then the crust blasts away to reveal
-    Masteroid (the boss, coming next).
+    Masteroid, and the fight starts straight away.
+16. **Masteroid** - boss, designed by Elliot. A great asteroid with four turret
+    bays whose covers are invincible: shots bounce off while they are shut, so
+    hit the turrets while the covers are open. It launches gunned asteroids
+    with rocket engines. Destroy the turrets and it blasts apart, its core
+    goes dark... then two chunks of its shell hook back on, the core lights up
+    and rock-encased turrets come out. Shoot through the gaps in the turning
+    shell to destroy the core.
 
 Finishing a mission jumps the ship to hyperspace.
 

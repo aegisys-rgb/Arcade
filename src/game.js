@@ -215,6 +215,7 @@
     moon: ['Ride the orbit to whichever base is under attack.', 'Kill the bombers before they reach the domes.', 'Never touch the surface. Pulse when they swarm.'],
     maze: ['Brake into corners. Walls scrape the hull.', 'Shoot switches to open red gates. Torpedo cracked walls.', 'Pulse pings the map. Shield the wall we brush.'],
     hot: ['Outrun the hot rocks or lead them to the gunner.', 'Break hot rocks - the pieces are cold.', 'Heat makes the shield flicker. Pulse a hot crowd.'],
+    masteroid: ['Keep moving. Never touch the rock.', 'Shoot turrets only while their covers are open.', 'Shield the open turrets. Pulse the rocket rocks.'],
     mine: ['Hold B3 over a vein to drill. The drill holds us.', 'We cannot move while drilling. Cover us.', 'Shield the side the raiders come from.'],
     final: ['Keep moving - sit still and missiles lock on.', 'Kill the six cannons. Shoot down missiles.', 'Save the pulse for the generator room.'],
     boss: ['Circle it. Never stop moving.', 'Kill the 4 turrets, then the core.', 'Shield toward the dreadnought. Pulse the drones.'],
@@ -1418,7 +1419,7 @@
     done: () => dist(ship, M.gate) < M.gate.r,
     hud() {
       // explored map, top right
-      const z = M.mz, s = 9, x0 = W - 24 - z.cols * s, y0 = 66;
+      const z = M.mz, s = 9, x0 = 30, y0 = 66; // top left, near the pilot
       ctx.fillStyle = 'rgba(6,10,22,0.75)'; ctx.fillRect(x0 - 6, y0 - 6, z.cols * s + 12, z.rows * s + 12);
       ctx.strokeStyle = C.dim; ctx.lineWidth = 1; ctx.strokeRect(x0 - 6, y0 - 6, z.cols * s + 12, z.rows * s + 12);
       for (let r = 0; r < z.rows; r++) for (let c = 0; c < z.cols; c++) {
@@ -1525,7 +1526,7 @@
       const h = M.heat;
       txt('SHIP HEAT', W / 2 - 110, 78, 12, '#ff8a3c', 'right');
       bar(W / 2 - 100, 71, 200, 12, h, '#ff8a3c', '', h > 0.75 && Math.floor(stateT * 6) % 2 === 0);
-      if (h > 0.75) txt('HULL COOKING!', W / 2, 100, 16, C.bad, 'center', 0.6 + 0.4 * Math.sin(stateT * 12));
+      if (h > 0.75) txt('MELTDOWN!', W / 2, 100, 18, C.bad, 'center', 0.6 + 0.4 * Math.sin(stateT * 12));
     },
     drawScreen() {
       const h = M.heat;
@@ -1724,6 +1725,302 @@
     },
   };
 
+  // ---------------------------------------------------------------- 16. MASTEROID (boss, designed by Elliot)
+  // Phase 1: a great asteroid with four turret bays. The covers are invincible - shots bounce off - and
+  // open now and then to let the turrets fire: that is when they can be hit. It launches gunned
+  // asteroids with rocket engines. Destroy all four turrets and it blasts apart... and its core darkens.
+  // You had won! Or had you... Two big chunks of shell hook back onto the core and it lights up again.
+  // Phase 2: the shell turns around the core with new turrets fully encased in rock; shoot through the
+  // gaps in the shell to damage the core.
+  const MST_R = 230, SHELL_IN = 104, SHELL_OUT = 228, SHELL_HALF = 1.1;
+  function mstFire(src, ang) {
+    const sp = 330 + 25 * diff();
+    bullets.push({ x: src.x + Math.cos(ang) * 40, y: src.y + Math.sin(ang) * 40, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, life: 3.2 });
+  }
+  function mstAim(src) {
+    const sp = 330 + 25 * diff(), lead = dist(src, ship) / sp * 0.6;
+    return Math.atan2(ship.y + ship.vy * lead - src.y, ship.x + ship.vx * lead - src.x);
+  }
+  function inShell(m, a) {
+    for (let k = 0; k < 2; k++) if (Math.abs(angDiff(a, m.srot + k * Math.PI)) < SHELL_HALF) return k;
+    return -1;
+  }
+  function launchRocketRock(m) {
+    const a = Math.atan2(ship.y - m.y, ship.x - m.x) + rand(-0.9, 0.9), r = (m.phase === 2 ? SHELL_OUT : MST_R) + 50;
+    const e = mkMimic(m.x + Math.cos(a) * r, m.y + Math.sin(a) * r);
+    e.rocket = true; e.r = 34; e.hp = e.maxHp = 10; e.shape = e.shape.slice(0, 10);
+    e.vx = Math.cos(a) * 260; e.vy = Math.sin(a) * 260;
+    Sfx.cannon();
+  }
+  const MASTEROID_MISSION = {
+    name: 'MASTEROID', type: 'masteroid', world: [3800, 3800], par: 200,
+    brief: 'The master asteroid. Shoot its turrets while their covers are open - closed covers deflect everything.',
+    setup() {
+      const shape = [], jag = [];
+      for (let i = 0; i < 36; i++) shape.push(rand(0.93, 1.05));
+      for (let i = 0; i < 24; i++) jag.push(rand(0.9, 1.06));
+      const hp = 16 + 5 * diff();
+      M.mst = {
+        x: 1900, y: 1900, vx: 0, vy: 0, rot: 0, t: 0, phase: 1, bt: 0, shape, jag,
+        turrets: [0, 1, 2, 3].map((k) => ({ k, x: 0, y: 0, vx: 0, vy: 0, r: 24, hp, maxHp: hp, dead: false, st: 'closed', t: 2.5 + k * 1.3, open: 0, cd: 0.4, ang: 0, flash: 0 })),
+        core: { x: 1900, y: 1900, vx: 0, vy: 0, r: 66, hp: 150 + 40 * diff(), maxHp: 150 + 40 * diff(), dead: false, flash: 0 },
+        srot: 0, sspin: 0.45, flipT: 7, sturrets: [], rocketT: 5, fxT: 0, fanfare: false, alarm: false,
+      };
+      if (G.carry) { ship.x = G.carry.x; ship.y = G.carry.y; ship.ang = G.carry.ang; G.carry = null; }
+      else { ship.x = 1900 - 720; ship.y = 1900; }
+      spawnAsts(10, 200, 3600, 700);
+    },
+    update(dt) {
+      const m = M.mst, c = m.core;
+      m.t += dt;
+      c.flash = Math.max(0, c.flash - dt);
+      const dx = ship.x - m.x, dy = ship.y - m.y, d = Math.hypot(dx, dy) || 1;
+      if (m.phase === 1) {
+        m.rot += 0.1 * dt;
+        const sp = d > 520 ? 28 + 4 * diff() : 0;
+        m.vx = lerp(m.vx, dx / d * sp, Math.min(1, dt)); m.vy = lerp(m.vy, dy / d * sp, Math.min(1, dt));
+        for (const tr of m.turrets) {
+          const a = m.rot + Math.PI / 4 + tr.k * Math.PI / 2;
+          tr.x = m.x + Math.cos(a) * (MST_R - 34); tr.y = m.y + Math.sin(a) * (MST_R - 34); tr.vx = m.vx; tr.vy = m.vy;
+          tr.flash = Math.max(0, tr.flash - dt);
+          if (tr.dead) continue;
+          tr.t -= dt;
+          if (tr.t <= 0) {
+            if (tr.st === 'closed') { tr.st = 'opening'; tr.t = 0.5; }
+            else if (tr.st === 'opening') { tr.st = 'open'; tr.t = 3.3; tr.cd = 0.35; }
+            else if (tr.st === 'open') { tr.st = 'closing'; tr.t = 0.5; }
+            else { tr.st = 'closed'; tr.t = rand(2.5, 4.5) * D().fire; }
+          }
+          tr.open = tr.st === 'closed' ? 0 : tr.st === 'opening' ? 1 - tr.t / 0.5 : tr.st === 'open' ? 1 : tr.t / 0.5;
+          tr.ang = turnTo(tr.ang, Math.atan2(ship.y - tr.y, ship.x - tr.x), 3 * dt);
+          if (tr.st === 'open') {
+            tr.cd -= dt;
+            if (tr.cd <= 0 && dist(tr, ship) < 950) { mstFire(tr, mstAim(tr)); tr.cd = 0.55 * D().fire; }
+          }
+        }
+        if (m.turrets.every((t) => t.dead)) {
+          m.phase = 1.5; m.bt = 0;
+          for (const e of enemies.slice()) killEnemy(e, null);
+          bullets.length = 0; shake = 40; Sfx.boom(2);
+          for (let i = 0; i < 9; i++) {
+            const a = i * TAU / 9 + rand(-0.2, 0.2);
+            const ch = mkAst(m.x + Math.cos(a) * MST_R * 0.7, m.y + Math.sin(a) * MST_R * 0.7, i % 3 ? 1 : 2, Math.cos(a) * rand(260, 380), Math.sin(a) * rand(260, 380));
+            ch.fast = true; ch.debris = true; asts.push(ch);
+          }
+        }
+      } else if (m.phase === 1.5) {
+        // it blasts apart... the core darkens... you had won. Or had you?
+        m.bt += dt; ship.inv = 1;
+        m.vx *= Math.exp(-2 * dt); m.vy *= Math.exp(-2 * dt);
+        m.fxT -= dt;
+        if (m.fxT <= 0 && m.bt < 1.6) { m.fxT = 0.1; explode(m.x + rand(-MST_R, MST_R), m.y + rand(-MST_R, MST_R), rand(0.7, 1.4), pick([C.bad, '#ff8a3c', '#ffd29a'])); }
+        if (m.bt > 1.4 && !m.fanfare) { m.fanfare = true; Sfx.fanfare(); }
+        if (m.bt > 4.2 && !m.alarm) { m.alarm = true; Sfx.alarm(); shake = 15; }
+        if (m.bt > 4.2 && m.bt < 6.3 && Math.floor(m.bt * 4) !== Math.floor((m.bt - dt) * 4)) Sfx.alarm();
+        if (m.bt >= 6.3) {
+          m.phase = 2; shake = 30; Sfx.boom(1.6);
+          toast = "IT'S NOT OVER!"; toastT = 2.5;
+          m.sturrets = [];
+          for (let k = 0; k < 2; k++) for (const off of [-0.7, 0, 0.7]) m.sturrets.push({ k, off, x: 0, y: 0, ang: 0, cd: rand(1, 3) });
+        }
+      } else if (m.phase === 2) {
+        m.flipT -= dt;
+        if (m.flipT <= 0) { m.flipT = rand(5, 9); m.sspin = -Math.sign(m.sspin) * rand(0.35, 0.6) * (1 + 0.15 * diff()); }
+        m.srot += m.sspin * dt;
+        const sp = d > 560 ? 35 + 5 * diff() : 0;
+        m.vx = lerp(m.vx, dx / d * sp, Math.min(1, dt)); m.vy = lerp(m.vy, dy / d * sp, Math.min(1, dt));
+        for (const st of m.sturrets) {
+          const a = m.srot + st.k * Math.PI + st.off;
+          st.x = m.x + Math.cos(a) * (SHELL_OUT - 24); st.y = m.y + Math.sin(a) * (SHELL_OUT - 24);
+          st.ang = turnTo(st.ang, Math.atan2(ship.y - st.y, ship.x - st.x), 3 * dt);
+          st.cd -= dt;
+          if (st.cd <= 0 && dist(st, ship) < 950) { mstFire(st, mstAim(st)); st.cd = rand(1.8, 2.8) * D().fire; }
+        }
+        if (c.hp <= 0) {
+          m.phase = 3; m.bt = 0; c.dead = true;
+          for (const e of enemies.slice()) killEnemy(e, null);
+          bullets.length = 0; shake = 45; Sfx.boom(2); Sfx.boom(1.5);
+          addScore(12000 * (1 + G.loop), m.x, m.y - 60);
+          for (let i = 0; i < 12; i++) {
+            const a = i * TAU / 12;
+            const ch = mkAst(m.x + Math.cos(a) * 160, m.y + Math.sin(a) * 160, i % 2 ? 1 : 0, Math.cos(a) * 420, Math.sin(a) * 420);
+            ch.fast = true; ch.debris = true; asts.push(ch);
+          }
+        }
+      } else {
+        m.bt += dt; ship.inv = 1;
+        m.fxT -= dt;
+        if (m.fxT <= 0 && m.bt < 1.8) { m.fxT = 0.07; explode(m.x + rand(-260, 260), m.y + rand(-260, 260), rand(0.8, 1.8), pick([C.bad, C.eng, '#ffffff', '#ff8a3c'])); }
+      }
+      // gunned asteroids with rocket engines
+      if (m.phase === 1 || m.phase === 2) {
+        m.rocketT -= dt;
+        if (m.rocketT <= 0) {
+          m.rocketT = (m.phase === 1 ? 6.5 : 8.5) - Math.min(2, diff());
+          if (enemies.filter((e) => e.rocket).length < Math.max(2, Math.round((3 + diff()) * D().foes))) launchRocketRock(m);
+        }
+      }
+      m.x = clamp(m.x + m.vx * dt, 400, world.w - 400); m.y = clamp(m.y + m.vy * dt, 400, world.h - 400);
+      c.x = m.x; c.y = m.y; c.vx = m.vx; c.vy = m.vy;
+      // the rock is solid
+      const solid = m.phase === 1 ? MST_R : m.phase === 2 ? SHELL_OUT : 0;
+      if (solid) {
+        const ex = ship.x - m.x, ey = ship.y - m.y, ed = Math.hypot(ex, ey) || 1;
+        if (ed < solid + 18) {
+          const nx = ex / ed, ny = ey / ed, vn = ship.vx * nx + ship.vy * ny;
+          ship.x = m.x + nx * (solid + 18); ship.y = m.y + ny * (solid + 18);
+          if (vn < 0) { ship.vx -= nx * vn * 1.6; ship.vy -= ny * vn * 1.6; }
+          if (ship.inv <= 0) { hurt(12); addText(ship.x, ship.y - 40, 'IMPACT', C.bad); }
+        }
+        for (const e of enemies) { const fx = e.x - m.x, fy = e.y - m.y, fd = Math.hypot(fx, fy) || 1; if (fd < solid + e.r) { e.x = m.x + fx / fd * (solid + e.r); e.y = m.y + fy / fd * (solid + e.r); } }
+        for (const a of asts) if (!a.dead && !a.debris && dist(a, m) < solid + a.r * 0.4) { a.dead = true; addParts(a.x, a.y, 10, C.rock, 80, 0.5, 2.5); }
+      }
+      for (const a of asts) if (a.debris && dist(a, m) > 1700) a.dead = true;
+    },
+    shotHit(s) {
+      const m = M.mst;
+      if (!m || s.deflected) return false;
+      const dx = s.x - m.x, dy = s.y - m.y, d = Math.hypot(dx, dy);
+      const deflect = () => {
+        if (s.torp) { s.life = 0; explode(s.x, s.y, 0.35, '#cfd6e4'); return 'deflect'; }
+        const nx = dx / (d || 1), ny = dy / (d || 1), vn = s.vx * nx + s.vy * ny;
+        s.vx -= 2 * vn * nx; s.vy -= 2 * vn * ny; s.dmg = 0; s.deflected = true; s.life = 0.3;
+        addParts(s.x, s.y, 3, '#ffffff', 90, 0.2, 2); return 'deflect';
+      };
+      if (m.phase === 1) {
+        for (const tr of m.turrets) {
+          if (tr.dead || tr.open < 0.6 || Math.hypot(s.x - tr.x, s.y - tr.y) > tr.r + 22) continue; // the whole open bay, out to the rim
+          tr.hp -= s.dmg; tr.flash = 0.08;
+          if (tr.hp <= 0) { tr.dead = true; explode(tr.x, tr.y, 0.9, C.bad); addScore(1500 * (1 + G.loop), tr.x, tr.y); }
+          return tr;
+        }
+        if (d < MST_R) return deflect(); // rock and closed covers
+        return false;
+      }
+      if (m.phase === 2) {
+        if (d > SHELL_IN && d < SHELL_OUT && inShell(m, Math.atan2(dy, dx)) >= 0) return deflect();
+        if (d < m.core.r + 4) {
+          m.core.hp -= s.dmg; m.core.flash = 0.08;
+          return m.core;
+        }
+      }
+      return false;
+    },
+    blocks: (x, y) => { const m = M.mst, d = Math.hypot(x - m.x, y - m.y); return m.phase === 1 ? d < MST_R - 4 : m.phase === 2 ? d < m.core.r : false; },
+    pulse() {
+      const m = M.mst;
+      if (m.phase !== 1) return;
+      for (const tr of m.turrets) if (!tr.dead && tr.open > 0.6 && dist(tr, ship) < PULSE_R + tr.r) { tr.hp -= 12; tr.flash = 0.15; if (tr.hp <= 0) { tr.dead = true; explode(tr.x, tr.y, 0.9, C.bad); } }
+    },
+    lockables() {
+      const m = M.mst;
+      if (m.phase === 1) { const sa = Math.atan2(ship.y - m.y, ship.x - m.x); return m.turrets.filter((t) => !t.dead && t.open > 0.6 && Math.abs(angDiff(Math.atan2(t.y - m.y, t.x - m.x), sa)) < 1.1); } // open and facing us
+      if (m.phase === 2 && inShell(m, Math.atan2(ship.y - m.y, ship.x - m.x)) < 0) return [m.core]; // a gap faces us
+      return [];
+    },
+    objective: () => {
+      const m = M.mst;
+      if (m.phase === 1) return 'HIT THE TURRETS WHILE THEIR COVERS ARE OPEN  ' + m.turrets.filter((t) => t.dead).length + '/4';
+      if (m.phase === 2) return 'SHOOT THROUGH THE GAPS INTO THE CORE  ' + Math.max(0, Math.ceil(100 * m.core.hp / m.core.maxHp)) + '%';
+      return '';
+    },
+    nav: () => (dist(ship, M.mst) > 750 && M.mst.phase !== 3 ? M.mst : null),
+    done: () => M.mst.phase === 3 && M.mst.bt > 2.4,
+    hud() {
+      const m = M.mst;
+      if (m.phase !== 1.5) return;
+      if (m.bt > 1.4 && m.bt < 4.0) txt('MASTEROID DESTROYED!', W / 2, H / 2 - 150, 52, C.hull, 'center', clamp((4.0 - m.bt) * 2, 0, 1));
+      if (m.bt > 4.2) txt('...OR IS IT?', W / 2, H / 2 - 150, 48, C.bad, 'center', Math.floor(m.bt * 5) % 2 ? 1 : 0.45);
+    },
+    drawBelow(vis) {
+      const m = M.mst;
+      if (!vis(m, 700) || m.phase === 3 && m.bt > 0.6) return;
+      ctx.save(); ctx.translate(m.x, m.y);
+      // the core: red and alive, dark when it "dies", lit again as the shell returns
+      let glowK = 1;
+      if (m.phase === 1.5) glowK = m.bt < 1 ? 1 - m.bt : m.bt < 4.6 ? 0 : clamp((m.bt - 4.6) / 1.5, 0, 1);
+      if (m.phase === 3) glowK = 1 - m.bt / 0.6;
+      const cr = m.phase === 1 ? 50 : m.core.r;
+      const flick = 0.75 + 0.25 * Math.sin(m.t * 6);
+      ctx.fillStyle = m.core.flash > 0 ? '#ffffff' : 'rgb(' + Math.round(40 + 215 * glowK * flick) + ',' + Math.round(40 + 60 * glowK) + ',' + Math.round(40 + 20 * glowK) + ')';
+      if (glowK > 0.05) glow('#ff4a2a', 40 * glowK);
+      ctx.beginPath(); ctx.arc(0, 0, cr, 0, TAU); ctx.fill(); noGlow();
+      ctx.strokeStyle = '#2a1410'; ctx.lineWidth = 4; ctx.stroke();
+      if (m.phase === 1) {
+        // the great rock, with four turret bays
+        ctx.save(); ctx.rotate(m.rot);
+        ctx.beginPath();
+        for (let i = 0; i < m.shape.length; i++) { const a = i / m.shape.length * TAU, r = MST_R * m.shape[i]; if (i) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+        ctx.closePath();
+        const g = ctx.createRadialGradient(-80, -80, 20, 0, 0, MST_R);
+        g.addColorStop(0, '#5b4c40'); g.addColorStop(1, '#241d18');
+        ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#a08a70'; ctx.lineWidth = 3; ctx.stroke();
+        // the central eye
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = '#120a08'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(0, 0, 56, 0, TAU); ctx.stroke();
+        ctx.fillStyle = m.core.flash > 0 ? '#fff' : 'rgba(255,' + Math.round(70 + 60 * flick) + ',40,0.85)'; glow('#ff4a2a', 24); ctx.beginPath(); ctx.arc(0, 0, 44, 0, TAU); ctx.fill(); noGlow();
+        for (const tr of m.turrets) {
+          ctx.save(); ctx.rotate(Math.PI / 4 + tr.k * Math.PI / 2); ctx.translate(MST_R - 34, 0);
+          ctx.fillStyle = '#0d0907'; ctx.fillRect(-30, -30, 60, 60);
+          if (tr.dead) {
+            ctx.fillStyle = '#2a2420'; ctx.beginPath(); ctx.arc(0, 0, 18, 0, TAU); ctx.fill();
+            if (Math.random() < 0.3) addParts(tr.x, tr.y, 1, '#6b7280', 30, 0.8, 4);
+          } else {
+            ctx.rotate(-(m.rot + Math.PI / 4 + tr.k * Math.PI / 2)); // turret faces the ship in world space
+            ctx.rotate(tr.ang);
+            ctx.fillStyle = tr.flash > 0 ? '#fff' : '#3a1218'; ctx.strokeStyle = C.bad; ctx.lineWidth = 2.5; glow(C.bad, tr.open > 0.5 ? 12 : 0);
+            ctx.beginPath(); ctx.arc(0, 0, 18, 0, TAU); ctx.fill(); ctx.stroke();
+            ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(18 + 16 * tr.open, 0); ctx.stroke(); noGlow();
+            ctx.rotate(-tr.ang); ctx.rotate(m.rot + Math.PI / 4 + tr.k * Math.PI / 2);
+            // two cover doors slide apart along the rim
+            const o = tr.open * 30;
+            ctx.fillStyle = '#4a3d33'; ctx.strokeStyle = tr.open < 0.05 ? '#cfd6e4' : '#a08a70'; ctx.lineWidth = 2.5;
+            ctx.fillRect(-30, -30 - o, 60, 30); ctx.strokeRect(-30, -30 - o, 60, 30);
+            ctx.fillRect(-30, o, 60, 30); ctx.strokeRect(-30, o, 60, 30);
+            ctx.strokeStyle = 'rgba(207,214,228,0.5)'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(-24, -6 - o); ctx.lineTo(24, -6 - o); ctx.moveTo(-24, 6 + o); ctx.lineTo(24, 6 + o); ctx.stroke();
+            if (tr.st === 'opening' || (tr.st === 'closed' && tr.t < 0.6)) { ctx.fillStyle = Math.floor(stateT * 10) % 2 ? C.eng : '#5a4a10'; ctx.fillRect(-4, -34, 8, 6); }
+          }
+          ctx.restore();
+          if (!tr.dead) bar(tr.x - 22, tr.y - 44, 44, 5, tr.hp / tr.maxHp, C.bad);
+        }
+        ctx.restore();
+      } else if (m.phase === 1.5 || m.phase === 2) {
+        // the two shell chunks: flung out with the blast, then hooked back on
+        let off = 0;
+        if (m.phase === 1.5) off = m.bt < 1.2 ? m.bt / 1.2 * 520 : m.bt < 4.2 ? 520 : 520 * Math.pow(1 - clamp((m.bt - 4.2) / 2.0, 0, 1), 2);
+        for (let k = 0; k < 2; k++) {
+          const ph = m.srot + k * Math.PI;
+          ctx.save(); ctx.translate(Math.cos(ph) * off, Math.sin(ph) * off);
+          // hooks: bars from the core out to the shell
+          if (off < 40) {
+            ctx.strokeStyle = '#8f9cb5'; ctx.lineWidth = 10;
+            for (const s of [-0.38, 0.38]) { ctx.beginPath(); ctx.moveTo(Math.cos(ph + s) * (m.core.r - 6), Math.sin(ph + s) * (m.core.r - 6)); ctx.lineTo(Math.cos(ph + s) * (SHELL_IN + 8), Math.sin(ph + s) * (SHELL_IN + 8)); ctx.stroke(); }
+          }
+          ctx.beginPath();
+          const n = 12;
+          for (let i = 0; i <= n; i++) { const a = ph - SHELL_HALF + (2 * SHELL_HALF) * i / n, r = SHELL_OUT * m.jag[(i + k * 12) % 24]; const p = [Math.cos(a) * r, Math.sin(a) * r]; if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
+          for (let z = 1; z <= 3; z++) { const a = ph + SHELL_HALF + (z % 2 ? 0.08 : -0.02), r = SHELL_OUT - (SHELL_OUT - SHELL_IN) * z / 4; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+          for (let i = n; i >= 0; i--) { const a = ph - SHELL_HALF + (2 * SHELL_HALF) * i / n; ctx.lineTo(Math.cos(a) * SHELL_IN, Math.sin(a) * SHELL_IN); }
+          for (let z = 1; z <= 3; z++) { const a = ph - SHELL_HALF + (z % 2 ? -0.08 : 0.02), r = SHELL_IN + (SHELL_OUT - SHELL_IN) * z / 4; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+          ctx.closePath();
+          ctx.fillStyle = '#3b3029'; ctx.fill(); ctx.strokeStyle = '#a08a70'; ctx.lineWidth = 3; ctx.stroke();
+          ctx.restore();
+        }
+        // encased turrets
+        if (m.phase === 2) for (const st of m.sturrets) {
+          ctx.save(); ctx.translate(st.x - m.x, st.y - m.y);
+          ctx.fillStyle = '#2a221c'; ctx.strokeStyle = '#6e5f50'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 20, 0, TAU); ctx.fill(); ctx.stroke();
+          ctx.rotate(st.ang); ctx.strokeStyle = '#9aa7b8'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(34, 0); ctx.stroke();
+          ctx.fillStyle = st.cd < 0.4 ? C.bad : '#5a1520'; ctx.beginPath(); ctx.arc(0, 0, 7, 0, TAU); ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+      if (m.phase === 2) bar(m.x - 80, m.y - SHELL_OUT - 30, 160, 9, m.core.hp / m.core.maxHp, C.bad);
+    },
+  };
+
   const MISSIONS = [
     {
       name: 'THE BELT', type: 'run', world: [12000, 1800], par: 80, meteors: 2,
@@ -1859,6 +2156,7 @@
     MAZE_MISSION,
     HOT_MISSION,
     MINING_MISSION,
+    MASTEROID_MISSION,
   ];
 
   // ---------------------------------------------------------------- game flow
@@ -1889,7 +2187,9 @@
     cross.x = W / 2 + 160; cross.y = H / 2;
     cam.x = clamp(ship.x - W / 2, 0, world.w - W); cam.y = clamp(ship.y - H / 2, 0, world.h - H);
     def.setup();
-    setState('briefing');
+    cam.x = clamp(ship.x - W / 2, 0, world.w - W); cam.y = clamp(ship.y - H / 2, 0, world.h - H);
+    if (G.skipBrief) { G.skipBrief = false; setState('play'); toast = def.name; toastT = 2.5; } // straight on from the last mission
+    else setState('briefing');
   }
   function setState(s) { state = s; stateT = 0; }
   function failMission(text) {
@@ -1905,7 +2205,7 @@
     G.score += results.total;
     // a mission that leads straight into the next (Mother Lode into Masteroid) skips the results screen
     const next = MISSIONS[G.mi + 1];
-    if (def.chain && next && next.type === 'masteroid') { nextMission(); return; }
+    if (def.chain && next && next.type === 'masteroid') { G.carry = { x: ship.x, y: ship.y, ang: ship.ang }; G.skipBrief = true; nextMission(); return; }
     Sfx.fanfare();
     setState('results');
   }
@@ -2165,7 +2465,7 @@
       // takes a moment to notice a new target and swing the reticle over, misses a good share of
       // its cannon shots, and sticks with a target rather than flitting between them.
       // On missions won by fighting it works the objective; elsewhere it is slower still.
-      const combat = ['battle', 'boss', 'maw', 'escort', 'moon', 'final'].includes(M.def.type);
+      const combat = ['battle', 'boss', 'maw', 'escort', 'moon', 'final', 'masteroid'].includes(M.def.type);
       const onScreen = (t) => t.x > cam.x + 10 && t.x < cam.x + W - 10 && t.y > cam.y + 10 && t.y < cam.y + H - 10;
       let tgt = null, isEnemy = false, best = Infinity, valuable = false;
       const pri = M.def.autoTarget && M.def.autoTarget();
@@ -2370,9 +2670,10 @@
         e.rot += e.spin * dt * (e.hidden ? 1 : 0.2);
         if (e.hidden) {
           // drifts like any rock, but slowly wanders toward the ship so it gets to spring its trap
-          if (d < 1300) { e.vx += Math.cos(a) * 22 * dt; e.vy += Math.sin(a) * 22 * dt; }
+          const acc = e.rocket ? 170 : 22, cap = e.rocket ? 230 : 75;
+          if (d < 1300 || e.rocket) { e.vx += Math.cos(a) * acc * dt; e.vy += Math.sin(a) * acc * dt; }
           const sp = Math.hypot(e.vx, e.vy);
-          if (sp > 75) { e.vx *= 75 / sp; e.vy *= 75 / sp; }
+          if (sp > cap) { e.vx *= cap / sp; e.vy *= cap / sp; }
           if (d < 380) {
             // split down the middle, across the line to the ship, so the gun faces it
             e.hidden = false; e.split = a + Math.PI / 2 - e.rot; e.vx *= 0.3; e.vy *= 0.3;
@@ -2380,7 +2681,11 @@
           }
         } else {
           e.open = Math.min(1, e.open + dt * 2.5);
-          const k = Math.exp(-1.5 * dt); e.vx *= k; e.vy *= k;
+          if (e.rocket) { // the engine keeps it on our tail at gun range
+            const push = clamp((d - 300) / 200, -1, 1) * 160;
+            e.vx += Math.cos(a) * push * dt; e.vy += Math.sin(a) * push * dt;
+            const sp = Math.hypot(e.vx, e.vy); if (sp > 170) { e.vx *= 170 / sp; e.vy *= 170 / sp; }
+          } else { const k = Math.exp(-1.5 * dt); e.vx *= k; e.vy *= k; }
           e.ang = turnTo(e.ang, a, 2.5 * dt);
           e.cd -= dt;
           if (e.open >= 1 && e.cd <= 0 && d < 720 && Math.abs(angDiff(e.ang, a)) < 0.3) { enemyFire(e); e.cd = 1.5 * D().fire / (1 + 0.2 * diff()) + rand(0, 0.5); }
@@ -2494,6 +2799,7 @@
       if (s.torp) steerTorpedo(s, dt);
       s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
       if (s.life <= 0) continue; // a torpedo that hits nothing just fizzles out far off screen
+      if (s.deflected) continue; // bounced off armour: harmless
       if (M.station && ringHit(s.x, s.y, 3)) { s.life = 0; if (s.torp) detonate(s, null); else addParts(s.x, s.y, 3, C.white, 80, 0.2, 2); continue; }
       let hit = null;
       for (const e of enemies) {
@@ -2510,7 +2816,7 @@
         if (p.shield <= 0) { p.shield = 0; p.reboot = 0; explode(p.x, p.y, 0.35, '#8fd8ff'); addText(p.x, p.y - 44, 'BUBBLE DOWN - GRAB IT!', C.hull); }
         break;
       }
-      if (!hit && M.def.shotHit) { const h = M.def.shotHit(s); if (h) hit = h === true ? (M.maw || s) : h; }
+      if (!hit && M.def.shotHit) { const h = M.def.shotHit(s); if (h === 'deflect') continue; if (h) hit = h === true ? (M.maw || s) : h; }
       if (!hit && M.def.blocks && M.def.blocks(s.x, s.y)) { s.life = 0; if (s.torp) detonate(s, null); else addParts(s.x, s.y, 3, C.white, 80, 0.2, 2); continue; }
       if (hit && s.torp) { detonate(s, hit); stats.missiles++; }
       if (hit) { s.life = 0; stats.hits++; addParts(s.x, s.y, 4, s.by === 'gun' ? C.gun : C.pilot, 120, 0.25, 2); }
@@ -2934,6 +3240,14 @@
         ctx.rotate(e.ang); glow(C.bad, 8);
         ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(0, -7); ctx.lineTo(-12, -16); ctx.lineTo(-8, 0); ctx.lineTo(-12, 16); ctx.lineTo(0, 7); ctx.closePath(); ctx.fill(); ctx.stroke();
       } else if (e.type === 'mimic') {
+        if (e.rocket) { // rocket engine on the far side from where it is heading
+          const h = Math.atan2(e.vy, e.vx) + Math.PI, fl = 0.7 + 0.3 * Math.sin(stateT * 40);
+          ctx.save(); ctx.rotate(h);
+          ctx.fillStyle = '#6e7686'; ctx.fillRect(e.r - 6, -9, 16, 18);
+          glow('#ffb070', 16); ctx.fillStyle = 'rgba(255,190,110,' + fl + ')';
+          ctx.beginPath(); ctx.moveTo(e.r + 10, -7); ctx.lineTo(e.r + 10 + 26 * fl, 0); ctx.lineTo(e.r + 10, 7); ctx.closePath(); ctx.fill(); noGlow();
+          ctx.restore();
+        }
         const poly = () => {
           ctx.beginPath();
           for (let i = 0; i < e.shape.length; i++) { const an = (i / e.shape.length) * TAU, r = e.r * e.shape[i]; if (i) ctx.lineTo(Math.cos(an) * r, Math.sin(an) * r); else ctx.moveTo(Math.cos(an) * r, Math.sin(an) * r); }
