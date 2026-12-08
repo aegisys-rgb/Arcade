@@ -16,7 +16,7 @@ is on, and the hull is shared, so the crew has to talk to each other.
 Difficulty (Easy / Normal / Hard) is chosen on the title screen with either
 stick, left or right, and is remembered. Harder settings score more.
 
-Twelve missions, then it loops harder:
+Fifteen missions so far, then it loops harder:
 
 1. **The Belt** - asteroid run to a jump gate.
 2. **Mayday** - pull 5 escape pods aboard with the attractor field.
@@ -46,6 +46,18 @@ Twelve missions, then it loops harder:
     on, the gunner fires a torpedo at the shield generator, the engineer fires
     the pulse. Then reach the safe zone and stop within 60 seconds before it
     blows.
+
+13. **Tunnel Vision** - find the way out of a maze of tunnels inside a hollow
+    asteroid, generated fresh each time. Walls scrape the hull; red gates open
+    when the gunner shoots their switch; cracked walls give way to a torpedo.
+    A map fills in as you explore, and the engineer's pulse pings the tunnels.
+14. **Hot Mess** - an asteroid run where molten rocks chase the ship. Their heat
+    drains boost, builds cannon heat, makes the shield flicker and finally
+    cooks the hull. Broken hot rocks leave cold pieces.
+15. **Mother Lode** - orbit a giant ore asteroid and drill its six veins: the
+    pilot holds B3 over a vein, the drill locks the ship in place while it
+    mines, and the crew defends it. Then the crust blasts away to reveal
+    Masteroid (the boss, coming next).
 
 Finishing a mission jumps the ship to hyperspace.
 

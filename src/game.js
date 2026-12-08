@@ -213,6 +213,9 @@
     escort: ['Stay near the rear. The big gun covers the front.', 'Hunt what slips in behind. You cannot hurt the armada.', 'Watch our own shield - the armada has its own.'],
     dark: ['Blue arrows lead to energy. More light, safer flying.', 'Hot meteors glow. Shoot what you can see.', 'Keep the shield facing the way we fly.'],
     moon: ['Ride the orbit to whichever base is under attack.', 'Kill the bombers before they reach the domes.', 'Never touch the surface. Pulse when they swarm.'],
+    maze: ['Brake into corners. Walls scrape the hull.', 'Shoot switches to open red gates. Torpedo cracked walls.', 'Pulse pings the map. Shield the wall we brush.'],
+    hot: ['Outrun the hot rocks or lead them to the gunner.', 'Break hot rocks - the pieces are cold.', 'Heat makes the shield flicker. Pulse a hot crowd.'],
+    mine: ['Hold B3 over a vein to drill. The drill holds us.', 'We cannot move while drilling. Cover us.', 'Shield the side the raiders come from.'],
     final: ['Keep moving - sit still and missiles lock on.', 'Kill the six cannons. Shoot down missiles.', 'Save the pulse for the generator room.'],
     boss: ['Circle it. Never stop moving.', 'Kill the 4 turrets, then the core.', 'Shield toward the dreadnought. Pulse the drones.'],
   };
@@ -1245,6 +1248,482 @@
     },
   };
 
+  // ---------------------------------------------------------------- 13. TUNNEL VISION (maze)
+  // A maze of tunnels inside a hollowed-out asteroid, generated fresh each time. Red gates are opened
+  // by shooting a switch somewhere off the main route; cracked walls give way to a torpedo. The map in
+  // the corner fills in as the crew explores, and the engineer's pulse pings the tunnels around the ship.
+  function mzEdge(r, c, a, b) { const z = M.mz; return a === r ? ['v', r, Math.max(c, b)] : ['h', Math.max(r, a), c]; }
+  function mzGet(e) { const z = M.mz; return e[0] === 'h' ? z.h[e[1]][e[2]] : z.v[e[1]][e[2]]; }
+  function mzSet(e, val) { const z = M.mz; if (e[0] === 'h') z.h[e[1]][e[2]] = val; else z.v[e[1]][e[2]] = val; }
+  function mzNeighbours(r, c, openOnly) {
+    const z = M.mz, out = [];
+    for (const [a, b] of [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]]) {
+      if (a < 0 || a >= z.rows || b < 0 || b >= z.cols) continue;
+      const v = mzGet(mzEdge(r, c, a, b));
+      if (v === 0 || (!openOnly && v === undefined)) out.push([a, b]);
+    }
+    return out;
+  }
+  function mzBfs(sr, sc) {
+    const z = M.mz, dist2 = new Map(), prev = new Map(), q = [[sr, sc]];
+    dist2.set(sr * z.cols + sc, 0);
+    while (q.length) {
+      const [r, c] = q.shift();
+      for (const [a, b] of mzNeighbours(r, c, true)) {
+        const k = a * z.cols + b;
+        if (dist2.has(k)) continue;
+        dist2.set(k, dist2.get(r * z.cols + c) + 1); prev.set(k, r * z.cols + c); q.push([a, b]);
+      }
+    }
+    return { dist: dist2, prev };
+  }
+  function mzCentre(r, c) { const C2 = M.mz.C; return { x: (c + 0.5) * C2, y: (r + 0.5) * C2 }; }
+  function mzBuild(cols, rows, C2) {
+    const z = M.mz = { cols, rows, C: C2, T: 56, h: [], v: [], known: new Set() };
+    for (let r = 0; r <= rows; r++) z.h.push(new Array(cols).fill(1));
+    for (let r = 0; r < rows; r++) z.v.push(new Array(cols + 1).fill(1));
+    const sr = Math.floor(rows / 2), seen = new Set([sr * cols]), stack = [[sr, 0]];
+    while (stack.length) {
+      const [r, c] = stack[stack.length - 1];
+      const nb = [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]].filter(([a, b]) => a >= 0 && a < rows && b >= 0 && b < cols && !seen.has(a * cols + b));
+      if (!nb.length) { stack.pop(); continue; }
+      const [a, b] = pick(nb);
+      mzSet(mzEdge(r, c, a, b), 0); seen.add(a * cols + b); stack.push([a, b]);
+    }
+    // knock through some extra walls so there is more than one way round
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      if (c < cols - 1 && z.v[r][c + 1] === 1 && Math.random() < 0.1) z.v[r][c + 1] = 0;
+      if (r < rows - 1 && z.h[r + 1][c] === 1 && Math.random() < 0.1) z.h[r + 1][c] = 0;
+    }
+    // the exit is the cell farthest from the start
+    const b0 = mzBfs(sr, 0);
+    let ek = 0, ed = -1;
+    for (const [k, d] of b0.dist) if (d > ed) { ed = d; ek = k; }
+    const path = [ek];
+    while (path[path.length - 1] !== sr * cols) path.push(b0.prev.get(path[path.length - 1]));
+    path.reverse();
+    const onPath = new Set(path);
+    z.start = [sr, 0]; z.exit = [Math.floor(ek / cols), ek % cols];
+    // two red gates on the main route, each opened by a switch hidden off it
+    M.switches = []; M.gates = [];
+    for (const f of [0.35, 0.7]) {
+      const i = Math.floor(path.length * f);
+      const p = path[i], q2 = path[i + 1];
+      const e = mzEdge(Math.floor(p / cols), p % cols, Math.floor(q2 / cols), q2 % cols);
+      mzSet(e, 2);
+      const reach = mzBfs(sr, 0);
+      let best = null, bd2 = -1;
+      for (const [k, d] of reach.dist) if (!onPath.has(k) && d > bd2) { bd2 = d; best = k; }
+      if (best === null) best = path[Math.max(0, i - 2)];
+      const cen = mzCentre(Math.floor(best / cols), best % cols);
+      const gate = { edge: e, open: false };
+      M.gates.push(gate);
+      M.switches.push({ x: cen.x, y: cen.y, vx: 0, vy: 0, r: 18, dead: false, gate, cell: best });
+      mzSet(e, 2);
+    }
+    // cracked walls: optional shortcuts for a torpedo
+    let cracked = 0, tries = 0;
+    while (cracked < 12 && tries++ < 400) {
+      const r = Math.floor(Math.random() * rows), c = Math.floor(Math.random() * cols);
+      const e = Math.random() < 0.5 ? (c > 0 ? ['v', r, c] : null) : (r > 0 ? ['h', r, c] : null);
+      if (e && mzGet(e) === 1) { mzSet(e, 3); cracked++; }
+    }
+  }
+  // the solid rectangles around a point: the four sides of its cell and the corner posts
+  function mzRects(x, y) {
+    const z = M.mz, C2 = z.C, T = z.T, out = [];
+    const c = clamp(Math.floor(x / C2), 0, z.cols - 1), r = clamp(Math.floor(y / C2), 0, z.rows - 1);
+    const add = (x0, y0, x1, y1, kind, edge) => out.push({ x0, y0, x1, y1, kind, edge });
+    if (z.h[r][c]) add(c * C2, r * C2 - T / 2, (c + 1) * C2, r * C2 + T / 2, z.h[r][c], ['h', r, c]);
+    if (z.h[r + 1][c]) add(c * C2, (r + 1) * C2 - T / 2, (c + 1) * C2, (r + 1) * C2 + T / 2, z.h[r + 1][c], ['h', r + 1, c]);
+    if (z.v[r][c]) add(c * C2 - T / 2, r * C2, c * C2 + T / 2, (r + 1) * C2, z.v[r][c], ['v', r, c]);
+    if (z.v[r][c + 1]) add((c + 1) * C2 - T / 2, r * C2, (c + 1) * C2 + T / 2, (r + 1) * C2, z.v[r][c + 1], ['v', r, c + 1]);
+    for (const [gy, gx] of [[r, c], [r, c + 1], [r + 1, c], [r + 1, c + 1]]) if (mzPost(gy, gx)) add(gx * C2 - T / 2, gy * C2 - T / 2, gx * C2 + T / 2, gy * C2 + T / 2, 1, null);
+    return out;
+  }
+  function mzPost(gy, gx) {
+    const z = M.mz;
+    return (gx > 0 && z.h[gy] && z.h[gy][gx - 1]) || (gx < z.cols && z.h[gy] && z.h[gy][gx]) || (gy > 0 && z.v[gy - 1] && z.v[gy - 1][gx]) || (gy < z.rows && z.v[gy] && z.v[gy][gx]);
+  }
+  function mzCollide(o, rad) {
+    let hit = null;
+    for (const R of mzRects(o.x, o.y)) {
+      const cx = clamp(o.x, R.x0, R.x1), cy = clamp(o.y, R.y0, R.y1);
+      let dx = o.x - cx, dy = o.y - cy, d = Math.hypot(dx, dy);
+      if (d >= rad) continue;
+      if (d < 0.01) { // centre inside the wall: push out the short way
+        const pen = [[o.x - R.x0, -1, 0], [R.x1 - o.x, 1, 0], [o.y - R.y0, 0, -1], [R.y1 - o.y, 0, 1]].sort((p, q) => p[0] - q[0])[0];
+        dx = pen[1]; dy = pen[2]; d = 0;
+        o.x += dx * (pen[0] + rad); o.y += dy * (pen[0] + rad);
+      } else { dx /= d; dy /= d; o.x += dx * (rad - d); o.y += dy * (rad - d); }
+      const vn = o.vx * dx + o.vy * dy;
+      if (vn < 0) { o.vx -= dx * vn * 1.5; o.vy -= dy * vn * 1.5; }
+      hit = { nx: dx, ny: dy, vn };
+    }
+    return hit;
+  }
+  function mzReveal(cx, cy, rad) {
+    const z = M.mz, C2 = z.C;
+    for (let r = 0; r < z.rows; r++) for (let c = 0; c < z.cols; c++) if (Math.hypot((c + 0.5) * C2 - cx, (r + 0.5) * C2 - cy) < rad) z.known.add(r * z.cols + c);
+  }
+  const MAZE_MISSION = {
+    name: 'TUNNEL VISION', type: 'maze', world: [3600, 2400], par: 150,
+    brief: 'Find the way out of a maze of tunnels inside a hollow asteroid. The map fills in as you go.',
+    setup() {
+      const C2 = diffIdx === 0 ? 340 : 300, cols = 12, rows = 8;
+      mzBuild(cols, rows, C2);
+      world.w = cols * C2; world.h = rows * C2;
+      const s = mzCentre(M.mz.start[0], M.mz.start[1]); ship.x = s.x; ship.y = s.y;
+      const e = mzCentre(M.mz.exit[0], M.mz.exit[1]); M.gate = { x: e.x, y: e.y, r: 70 };
+      const n = Math.round((10 + 3 * diff()) * D().foes);
+      for (let i = 0; i < n; i++) {
+        const r = Math.floor(Math.random() * rows), c = 3 + Math.floor(Math.random() * (cols - 3)), p = mzCentre(r, c);
+        mkEnemy(Math.random() < 0.75 ? 'drone' : 'fighter', p.x + rand(-60, 60), p.y + rand(-60, 60), { dormant: true });
+      }
+      mzReveal(ship.x, ship.y, C2 * 1.2);
+    },
+    update(dt) {
+      const z = M.mz;
+      mzReveal(ship.x, ship.y, z.C * 1.2);
+      const hit = mzCollide(ship, 18);
+      if (hit && -hit.vn > 140 && ship.inv <= 0 && M.doneT === 0) {
+        if (shieldBlocks(Math.atan2(-hit.ny, -hit.nx))) { absorb(4); addParts(ship.x - hit.nx * 30, ship.y - hit.ny * 30, 6, C.eng, 120, 0.3, 2.5); }
+        else { hurt(6); addParts(ship.x - hit.nx * 18, ship.y - hit.ny * 18, 8, '#c9a27a', 140, 0.4, 2.5); }
+      }
+      for (const e of enemies) {
+        if (e.dormant && dist(e, ship) < 480) e.dormant = false;
+        if (!e.dormant) mzCollide(e, e.r);
+      }
+    },
+    blocks(x, y) { for (const R of mzRects(x, y)) if (x > R.x0 && x < R.x1 && y > R.y0 && y < R.y1) return true; return false; },
+    shotHit(s) {
+      for (const sw of M.switches) {
+        if (sw.dead || Math.hypot(s.x - sw.x, s.y - sw.y) > sw.r + 6) continue;
+        sw.dead = true; mzSet(sw.gate.edge, 0); sw.gate.open = true;
+        explode(sw.x, sw.y, 0.4, C.eng); addText(sw.x, sw.y - 30, 'GATE OPEN', C.hull); Sfx.shieldUp();
+        return sw;
+      }
+      for (const R of mzRects(s.x, s.y)) {
+        if (!(s.x > R.x0 && s.x < R.x1 && s.y > R.y0 && s.y < R.y1) || R.kind !== 3) continue;
+        if (s.torp) { mzSet(R.edge, 0); explode((R.x0 + R.x1) / 2, (R.y0 + R.y1) / 2, 0.8, '#c9a27a'); addText(s.x, s.y - 30, 'WALL DOWN', C.hull); }
+        else addParts(s.x, s.y, 4, '#c9a27a', 100, 0.3, 2);
+        return R;
+      }
+      return false;
+    },
+    pulse() { mzReveal(ship.x, ship.y, M.mz.C * 4.5); toast = 'SONAR PING'; toastT = 1.2; },
+    lockables: () => M.switches.filter((s) => !s.dead && M.mz.known.has(s.cell)),
+    objective: () => 'FIND THE WAY OUT' + (M.gates.some((g) => !g.open) ? '   RED GATES: SHOOT THEIR SWITCHES' : ''),
+    nav: () => (M.mz.known.has(M.mz.exit[0] * M.mz.cols + M.mz.exit[1]) ? M.gate : null),
+    done: () => dist(ship, M.gate) < M.gate.r,
+    hud() {
+      // explored map, top right
+      const z = M.mz, s = 9, x0 = W - 24 - z.cols * s, y0 = 66;
+      ctx.fillStyle = 'rgba(6,10,22,0.75)'; ctx.fillRect(x0 - 6, y0 - 6, z.cols * s + 12, z.rows * s + 12);
+      ctx.strokeStyle = C.dim; ctx.lineWidth = 1; ctx.strokeRect(x0 - 6, y0 - 6, z.cols * s + 12, z.rows * s + 12);
+      for (let r = 0; r < z.rows; r++) for (let c = 0; c < z.cols; c++) {
+        if (!z.known.has(r * z.cols + c)) continue;
+        const x = x0 + c * s, y = y0 + r * s;
+        ctx.fillStyle = '#2a2a34'; ctx.fillRect(x, y, s, s);
+        const line = (v, ax, ay, bx, by) => { if (!v) return; ctx.strokeStyle = v === 2 ? C.bad : v === 3 ? '#a58a6a' : '#cfd6e4'; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); };
+        line(z.h[r][c], x, y, x + s, y); line(z.h[r + 1][c], x, y + s, x + s, y + s);
+        line(z.v[r][c], x, y, x, y + s); line(z.v[r][c + 1], x + s, y, x + s, y + s);
+      }
+      for (const sw of M.switches) if (!sw.dead && z.known.has(sw.cell)) { ctx.fillStyle = C.eng; ctx.fillRect(x0 + (sw.x / z.C) * s - 2, y0 + (sw.y / z.C) * s - 2, 4, 4); }
+      if (z.known.has(z.exit[0] * z.cols + z.exit[1])) { ctx.fillStyle = C.hull; ctx.fillRect(x0 + (z.exit[1] + 0.5) * s - 3, y0 + (z.exit[0] + 0.5) * s - 3, 6, 6); }
+      ctx.fillStyle = C.pilot; ctx.fillRect(x0 + (ship.x / z.C) * s - 2, y0 + (ship.y / z.C) * s - 2, 4, 4);
+    },
+    drawBelow() {
+      // inside the rock: a dark floor instead of open space, then the tunnel walls
+      const z = M.mz, C2 = z.C, T = z.T;
+      ctx.fillStyle = '#100d0b'; ctx.fillRect(cam.x - 60, cam.y - 60, W + 120, H + 120);
+      const c0 = Math.max(0, Math.floor(cam.x / C2) - 1), c1 = Math.min(z.cols, Math.ceil((cam.x + W) / C2) + 1);
+      const r0 = Math.max(0, Math.floor(cam.y / C2) - 1), r1 = Math.min(z.rows, Math.ceil((cam.y + H) / C2) + 1);
+      ctx.fillStyle = 'rgba(120,100,80,0.08)';
+      for (let r = r0; r < r1; r++) for (let c = c0; c < c1; c++) for (let k = 0; k < 4; k++) { const sx = (c * 7919 + r * 104729 + k * 1543) % 97 / 97; ctx.fillRect(c * C2 + sx * C2, r * C2 + ((k * 37 + c * 13 + r * 29) % 89) / 89 * C2, 6, 4); }
+      const wall = (x0, y0, x1, y1, v) => {
+        if (v === 2) { // energy gate
+          ctx.fillStyle = 'rgba(255,90,79,' + (0.45 + 0.25 * Math.sin(stateT * 14)) + ')'; glow(C.bad, 16); ctx.fillRect(x0, y0, x1 - x0, y1 - y0); noGlow();
+          ctx.strokeStyle = '#ffd6cf'; ctx.lineWidth = 2; ctx.strokeRect(x0 + 6, y0 + 6, x1 - x0 - 12, y1 - y0 - 12);
+          return;
+        }
+        ctx.fillStyle = v === 3 ? '#4a3d32' : '#2e2721'; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        ctx.strokeStyle = v === 3 ? '#c9a27a' : '#6e5f50'; ctx.lineWidth = 2; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+        if (v === 3) { // cracks
+          const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, l = Math.max(x1 - x0, y1 - y0) / 2 - 10, hz = x1 - x0 > y1 - y0;
+          ctx.beginPath();
+          for (let k = -2; k <= 2; k++) { const a2 = k / 2 * l; ctx.lineTo(hz ? mx + a2 : mx + (k % 2 ? 8 : -8), hz ? my + (k % 2 ? 8 : -8) : my + a2); }
+          ctx.stroke();
+        }
+      };
+      for (let r = r0; r <= r1 && r <= z.rows; r++) for (let c = c0; c < c1; c++) if (z.h[r] && z.h[r][c]) wall(c * C2, r * C2 - T / 2, (c + 1) * C2, r * C2 + T / 2, z.h[r][c]);
+      for (let r = r0; r < r1 && r < z.rows; r++) for (let c = c0; c <= c1 && c <= z.cols; c++) if (z.v[r][c]) wall(c * C2 - T / 2, r * C2, c * C2 + T / 2, (r + 1) * C2, z.v[r][c]);
+      ctx.fillStyle = '#3a3129';
+      for (let r = r0; r <= r1 && r <= z.rows; r++) for (let c = c0; c <= c1 && c <= z.cols; c++) if (mzPost(r, c)) ctx.fillRect(c * C2 - T / 2, r * C2 - T / 2, T, T);
+      for (const sw of M.switches) {
+        if (sw.dead) continue;
+        glow(C.eng, 16); ctx.fillStyle = Math.floor(stateT * 3) % 2 ? C.eng : '#7a6a20';
+        ctx.beginPath(); ctx.arc(sw.x, sw.y, sw.r, 0, TAU); ctx.fill(); noGlow();
+        ctx.strokeStyle = C.bad; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sw.x, sw.y, sw.r + 6, 0, TAU); ctx.stroke();
+        txt('SWITCH', sw.x, sw.y - 34, 11, C.eng);
+      }
+    },
+  };
+
+  // ---------------------------------------------------------------- 14. HOT MESS
+  // An asteroid run where some rocks are molten. They chase the ship and heat it up: the heat drains
+  // the boost, builds cannon heat, makes the shield wink out and finally cooks the hull. Breaking a
+  // hot rock leaves ordinary cold pieces.
+  const HEAT_R = 250;
+  const HOT_MISSION = {
+    name: 'HOT MESS', type: 'hot', world: [11000, 1800], par: 110, meteors: 2.6,
+    brief: 'Molten rocks are hunting through this field. Their heat cooks every station. Break them up.',
+    setup() {
+      ship.y = 900;
+      spawnAsts(170 + 20 * diff(), 500, 10600);
+      const n = Math.round((22 + 6 * diff()) * D().foes);
+      for (let i = 0; i < n; i++) {
+        const a = mkAst(rand(1300, 10400), rand(150, 1650), Math.random() < 0.5 ? 1 : 2);
+        a.hot = true; a.hp = Math.round(a.hp * 1.5); asts.push(a);
+      }
+      for (let i = 0; i < 4 + diff(); i++) mkEnemy('drone', rand(2500, 10000), rand(200, 1600), { dormant: true });
+      M.gate = { x: 10700, y: 900, r: 90 };
+      M.heat = 0;
+    },
+    update(dt) {
+      let add = 0;
+      for (const a of asts) {
+        if (!a.hot || a.dead) continue;
+        const d = dist(a, ship);
+        if (d < 1500 && M.doneT === 0) { // drift after the ship
+          const ang = Math.atan2(ship.y - a.y, ship.x - a.x), mx = 120 + 12 * diff();
+          a.vx += Math.cos(ang) * 60 * dt; a.vy += Math.sin(ang) * 60 * dt;
+          const sp = Math.hypot(a.vx, a.vy); if (sp > mx) { a.vx *= mx / sp; a.vy *= mx / sp; }
+        }
+        const k = 1 - (d - a.r) / HEAT_R;
+        if (k > 0) add += k;
+        if (Math.random() < dt * 8) parts.push({ x: a.x + rand(-a.r, a.r) * 0.6, y: a.y + rand(-a.r, a.r) * 0.6, vx: rand(-20, 20), vy: rand(-40, -10), life: 0.6, max: 0.6, color: pick(['#ff8a3c', '#ffd29a', C.bad]), size: 3 });
+      }
+      if (add > 0) M.heat = Math.min(1, M.heat + add * 0.45 * dt); else M.heat = Math.max(0, M.heat - 0.2 * dt);
+      const h = M.doneT > 0 ? 0 : M.heat;
+      // every station feels it
+      ship.boost = Math.max(0, ship.boost - h * 0.65 * dt); // outpaces the normal recharge once it is warm
+      ship.heat = Math.min(1, ship.heat + h * 0.8 * dt); // outpaces normal cooling
+      if (ship.heat >= 1 && !ship.overheated) { ship.overheated = true; addText(ship.x, ship.y - 60, 'OVERHEAT', C.gun); }
+      ship.wink = h > 0.35 && Math.sin(stateT * 19) + Math.sin(stateT * 7.3) > 2.3 - h * 2.6;
+      if (h > 0.75 && state === 'play') {
+        ship.hull -= (h - 0.75) * 24 * D().dmg * dt; stats.hullLost += (h - 0.75) * 24 * D().dmg * dt;
+        if (Math.random() < dt * 10) addParts(ship.x, ship.y, 2, '#ff8a3c', 60, 0.4, 2.5);
+        if (ship.hull <= 0) { ship.hull = 0.1; ship.inv = 0; hurt(1000); }
+      }
+    },
+    lockables: () => asts.filter((a) => a.hot && !a.dead),
+    objective: () => 'REACH THE JUMP GATE',
+    nav: () => M.gate,
+    done: () => dist(ship, M.gate) < M.gate.r,
+    hud() {
+      const h = M.heat;
+      txt('SHIP HEAT', W / 2 - 110, 78, 12, '#ff8a3c', 'right');
+      bar(W / 2 - 100, 71, 200, 12, h, '#ff8a3c', '', h > 0.75 && Math.floor(stateT * 6) % 2 === 0);
+      if (h > 0.75) txt('HULL COOKING!', W / 2, 100, 16, C.bad, 'center', 0.6 + 0.4 * Math.sin(stateT * 12));
+    },
+    drawScreen() {
+      const h = M.heat;
+      if (h <= 0.02) return;
+      const g = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.85);
+      g.addColorStop(0, 'rgba(255,90,30,0)'); g.addColorStop(1, 'rgba(255,90,30,' + (0.45 * h) + ')');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    },
+  };
+
+  // ---------------------------------------------------------------- 15. MOTHER LODE (mining)
+  // The ship orbits a huge ore asteroid. To mine, the pilot brings the ship over one of six ore veins and
+  // holds B3: the drill on its tether bites in and holds the ship there while it mines. Meanwhile rocks
+  // and raiders keep coming. With all six mined, the crust blasts away to reveal what is inside.
+  const MINE_TIME = 11, DRILL_REACH = 270;
+  function lodeDrift(o, dt) {
+    const m = M.lode, dx = o.x - m.x, dy = o.y - m.y, r = Math.hypot(dx, dy) || 1;
+    const v = 140 * Math.sqrt(650 / Math.max(r, m.R + 20));
+    o.x += -dy / r * v * dt; o.y += dx / r * v * dt;
+  }
+  function veinPos(v, out) { const m = M.lode, a = v.ang + m.rot; return { x: m.x + Math.cos(a) * (m.R + (out || 0)), y: m.y + Math.sin(a) * (m.R + (out || 0)), a }; }
+  const MINING_MISSION = {
+    name: 'MOTHER LODE', type: 'mine', world: [3800, 3800], par: 170, meteors: 3,
+    brief: 'Drill all six ore veins on a giant asteroid. While the drill holds the ship, the crew must defend it.',
+    chain: true, noJump: true,
+    setup() {
+      const shape = [];
+      for (let i = 0; i < 48; i++) shape.push(rand(0.93, 1.06));
+      M.lode = { x: 1900, y: 1900, R: 340, rot: 0, shape, veins: [], drill: null, reveal: -1, craters: [] };
+      for (let i = 0; i < 6; i++) M.lode.veins.push({ ang: i * TAU / 6 + rand(-0.15, 0.15), prog: 0, done: false });
+      for (let i = 0; i < 14; i++) { const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * 290; M.lode.craters.push({ x: Math.cos(a) * r, y: Math.sin(a) * r, r: rand(14, 44) }); }
+      ship.x = 1900 - 760; ship.y = 1900;
+      for (let i = 0; i < 22; i++) {
+        const a = Math.random() * TAU, r = rand(520, 1500);
+        const rock = mkAst(1900 + Math.cos(a) * r, 1900 + Math.sin(a) * r, Math.random() < 0.6 ? 0 : 1, 0, 0);
+        rock.lodeOrbit = true; asts.push(rock);
+      }
+      M.spawnT = 6;
+    },
+    update(dt) {
+      const m = M.lode;
+      m.rot += 0.03 * dt;
+      if (m.reveal >= 0) { MINING_MISSION.revealStep(dt); return; }
+      // the drill: hold B3 near a vein to bite in; it holds the ship there while it mines
+      let near = null, nd = DRILL_REACH;
+      for (const v of m.veins) { if (v.done) continue; const p = veinPos(v), d = dist(p, ship); if (d < nd) { nd = d; near = v; } }
+      M.nearVein = near;
+      if (m.drill && (!ship.field || m.drill.done)) m.drill = null;
+      if (!m.drill && near && ship.field) { m.drill = near; Sfx.ui(); }
+      if (m.drill) {
+        const v = m.drill, hold = veinPos(v, 150);
+        ship.x = lerp(ship.x, hold.x, Math.min(1, dt * 4)); ship.y = lerp(ship.y, hold.y, Math.min(1, dt * 4));
+        ship.vx *= Math.exp(-8 * dt); ship.vy *= Math.exp(-8 * dt);
+        v.prog += dt / MINE_TIME;
+        if (Math.random() < dt * 25) { const p = veinPos(v, 4); parts.push({ x: p.x, y: p.y, vx: rand(-120, 120), vy: rand(-120, 120), life: 0.4, max: 0.4, color: pick(['#ffd34d', '#ffb070', '#ffffff']), size: 3 }); }
+        if (v.prog >= 1) {
+          v.prog = 1; v.done = true; m.drill = null;
+          const p = veinPos(v, 10); explode(p.x, p.y, 0.5, '#ffd34d'); addScore(1000 * (1 + G.loop), p.x, p.y); addText(p.x, p.y - 30, 'ORE SECURED', '#ffd34d'); Sfx.pickup();
+        }
+      } else if (M.doneT === 0) lodeDrift(ship, dt);
+      for (const a of asts) if (a.lodeOrbit) lodeDrift(a, dt);
+      // the rock is solid
+      const dx = ship.x - m.x, dy = ship.y - m.y, d = Math.hypot(dx, dy) || 1;
+      if (d < m.R + 18) {
+        const nx = dx / d, ny = dy / d, vn = ship.vx * nx + ship.vy * ny;
+        ship.x = m.x + nx * (m.R + 18); ship.y = m.y + ny * (m.R + 18);
+        if (vn < 0) { ship.vx -= nx * vn * 1.6; ship.vy -= ny * vn * 1.6; }
+        if (ship.inv <= 0) { hurt(12); addText(ship.x, ship.y - 40, 'IMPACT', C.bad); }
+      }
+      for (const a of asts) if (!a.dead && dist(a, m) < m.R + a.r * 0.4) { a.dead = true; addParts(a.x, a.y, 10, C.rock, 80, 0.5, 2.5); }
+      for (const e of enemies) { const ex = e.x - m.x, ey = e.y - m.y, ed = Math.hypot(ex, ey) || 1; if (ed < m.R + e.r + 10) { e.x = m.x + ex / ed * (m.R + e.r + 10); e.y = m.y + ey / ed * (m.R + e.r + 10); } }
+      // raiders keep coming
+      M.spawnT -= dt;
+      if (M.spawnT <= 0) {
+        M.spawnT = 5.5 - Math.min(1.5, diff() * 0.5);
+        const cap = Math.max(3, Math.round((5 + diff()) * D().foes));
+        if (enemies.length < cap) {
+          const a = Math.random() * TAU;
+          for (const type of Math.random() < 0.5 ? ['drone', 'drone'] : ['drone', 'fighter']) {
+            const x = clamp(ship.x + Math.cos(a) * rand(800, 950), 40, world.w - 40), y = clamp(ship.y + Math.sin(a) * rand(800, 950), 40, world.h - 40);
+            if (dist({ x, y }, m) > m.R + 120) mkEnemy(type, x, y);
+          }
+        }
+      }
+      if (m.veins.every((v) => v.done)) {
+        m.reveal = 0; m.drill = null;
+        for (const e of enemies.slice()) killEnemy(e, null);
+        bullets.length = 0;
+      }
+    },
+    // the crust blasts away to show what is inside
+    revealStep(dt) {
+      const m = M.lode;
+      const was = m.reveal;
+      m.reveal += dt;
+      ship.inv = 1;
+      ship.vx *= Math.exp(-2 * dt); ship.vy *= Math.exp(-2 * dt);
+      M.fxT = (M.fxT || 0) - dt;
+      if (M.fxT <= 0 && m.reveal < 3) {
+        M.fxT = 0.12;
+        const a = Math.random() * TAU, r = m.R * rand(0.75, 1);
+        explode(m.x + Math.cos(a) * r, m.y + Math.sin(a) * r, rand(0.6, 1.3), pick(['#ff8a3c', C.bad, '#ffd29a']));
+        if (Math.random() < 0.5) { const ch = mkAst(m.x + Math.cos(a) * r, m.y + Math.sin(a) * r, 0, Math.cos(a) * 320, Math.sin(a) * 320); ch.fast = true; asts.push(ch); }
+      }
+      if (was < 2.4 && m.reveal >= 2.4) { shake = 35; Sfx.boom(2); for (let i = 0; i < 10; i++) { const a = i * TAU / 10; const ch = mkAst(m.x + Math.cos(a) * m.R * 0.8, m.y + Math.sin(a) * m.R * 0.8, 1, Math.cos(a) * 380, Math.sin(a) * 380); ch.fast = true; asts.push(ch); } }
+      for (const a of asts) if (a.fast && dist(a, m) > 1600) a.dead = true;
+    },
+    blocks: (x, y) => M.lode.reveal < 2.4 && Math.hypot(x - M.lode.x, y - M.lode.y) < M.lode.R,
+    objective: () => {
+      const m = M.lode;
+      if (m.reveal >= 0) return m.reveal < 2.4 ? 'THE CRUST IS BREAKING APART...' : 'SOMETHING IS INSIDE';
+      return 'DRILL THE ORE VEINS  ' + m.veins.filter((v) => v.done).length + '/6' + (m.drill ? '   DRILLING ' + Math.floor(m.drill.prog * 100) + '%' : '');
+    },
+    nav: () => {
+      const m = M.lode;
+      if (m.drill || m.reveal >= 0) return null;
+      let best = null, bd = 1e9;
+      for (const v of m.veins) if (!v.done) { const p = veinPos(v), d = dist(p, ship); if (d < bd) { bd = d; best = p; } }
+      return best;
+    },
+    done: () => M.lode.reveal > 5,
+    camera: () => (M.lode.reveal >= 0 ? { x: lerp(ship.x, M.lode.x, 0.75), y: lerp(ship.y, M.lode.y, 0.75) } : null),
+    hud() {
+      const m = M.lode;
+      if (m.reveal >= 0) {
+        if (m.reveal > 2.6) txt('MASTEROID', W / 2, H / 2 - 150, 64, C.bad, 'center', Math.floor(stateT * 5) % 2 ? 1 : 0.5);
+        return;
+      }
+      if (!m.drill && M.nearVein) txt('PILOT: HOLD B3 TO DRILL', W / 2, 92, 22, C.pilot, 'center', Math.floor(stateT * 3) % 2 ? 1 : 0.6);
+      else if (m.drill) txt('DRILLING - HOLD B3 - DEFEND THE SHIP!', W / 2, 92, 18, '#ffd34d');
+    },
+    drawBelow(vis) {
+      const m = M.lode;
+      // a faint guide for the orbit we are on
+      ctx.strokeStyle = C.pilot; ctx.globalAlpha = 0.1; ctx.lineWidth = 2; ctx.setLineDash([6, 14]);
+      ctx.beginPath(); ctx.arc(m.x, m.y, dist(ship, m), 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      if (!vis(m, m.R + 80)) return;
+      const crust = m.reveal < 0 ? 1 : clamp(1 - m.reveal / 2.4, 0, 1);
+      ctx.save(); ctx.translate(m.x, m.y); ctx.rotate(m.rot);
+      // what is inside: a dark core veined with fire
+      if (m.reveal >= 0) {
+        const cr = m.R * 0.62;
+        const g = ctx.createRadialGradient(0, 0, cr * 0.2, 0, 0, cr);
+        g.addColorStop(0, '#3a0d0a'); g.addColorStop(1, '#120606');
+        ctx.fillStyle = g; glow(C.bad, 40); ctx.beginPath(); ctx.arc(0, 0, cr, 0, TAU); ctx.fill(); noGlow();
+        ctx.strokeStyle = '#ff6a2a'; ctx.lineWidth = 3; glow('#ff6a2a', 14);
+        for (let i = 0; i < 9; i++) { const a = i * TAU / 9; ctx.beginPath(); ctx.moveTo(Math.cos(a) * cr * 0.25, Math.sin(a) * cr * 0.25); ctx.lineTo(Math.cos(a + 0.3) * cr * 0.6, Math.sin(a + 0.3) * cr * 0.6); ctx.lineTo(Math.cos(a + 0.1) * cr * 0.95, Math.sin(a + 0.1) * cr * 0.95); ctx.stroke(); }
+        noGlow();
+      }
+      if (crust > 0) {
+        ctx.globalAlpha = crust;
+        const sc = 1 + (1 - crust) * 0.25;
+        ctx.save(); ctx.scale(sc, sc);
+        ctx.beginPath();
+        for (let i = 0; i < m.shape.length; i++) { const a = i / m.shape.length * TAU, r = m.R * m.shape[i]; if (i) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+        ctx.closePath();
+        const g = ctx.createRadialGradient(-m.R * 0.3, -m.R * 0.3, m.R * 0.1, 0, 0, m.R);
+        g.addColorStop(0, '#6b5a4a'); g.addColorStop(1, '#2a221c');
+        ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#a08a70'; ctx.lineWidth = 3; ctx.stroke();
+        for (const c of m.craters) { ctx.fillStyle = 'rgba(20,16,12,0.45)'; ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, TAU); ctx.fill(); }
+        if (m.reveal >= 0) { // glowing fractures as it breaks
+          ctx.strokeStyle = '#ff8a3c'; ctx.lineWidth = 4; glow('#ff8a3c', 16);
+          for (let i = 0; i < 7; i++) { const a = i * TAU / 7 + 0.3; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * m.R * 0.5, Math.sin(a + 0.2) * m.R * 0.5); ctx.lineTo(Math.cos(a + 0.15) * m.R, Math.sin(a + 0.15) * m.R); ctx.stroke(); }
+          noGlow();
+        }
+        ctx.restore(); ctx.globalAlpha = 1;
+        // ore veins
+        for (const v of m.veins) {
+          ctx.save(); ctx.rotate(v.ang); ctx.translate(m.R - 6, 0);
+          if (v.done) { ctx.fillStyle = '#1a1410'; ctx.beginPath(); ctx.arc(0, 0, 20, 0, TAU); ctx.fill(); }
+          else {
+            glow('#ffd34d', 18); ctx.fillStyle = '#ffd34d';
+            for (const [x, y, s] of [[-6, -10, 9], [4, 6, 11], [-10, 10, 7], [8, -8, 6]]) { ctx.beginPath(); ctx.moveTo(x, y - s); ctx.lineTo(x + s * 0.6, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s * 0.6, y); ctx.closePath(); ctx.fill(); }
+            noGlow();
+            if (v.prog > 0) { ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, 0, 30, -Math.PI / 2, -Math.PI / 2 + TAU * v.prog); ctx.stroke(); }
+          }
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    },
+    drawAbove() {
+      // the mining drill on its tether, dangling toward the rock
+      const m = M.lode;
+      if (m.reveal >= 0 || state === 'gameover') return;
+      const toward = Math.atan2(m.y - ship.y, m.x - ship.x);
+      let ex, ey;
+      if (m.drill) { const p = veinPos(m.drill, 6); ex = p.x; ey = p.y; }
+      else { const sway = Math.sin(stateT * 2.2) * 0.25; ex = ship.x + Math.cos(toward + sway) * 58; ey = ship.y + Math.sin(toward + sway) * 58; }
+      ctx.strokeStyle = m.drill ? '#ffd34d' : '#8f9cb5'; ctx.lineWidth = m.drill ? 3 : 2; if (m.drill) glow('#ffd34d', 10);
+      ctx.beginPath(); ctx.moveTo(ship.x, ship.y); ctx.quadraticCurveTo((ship.x + ex) / 2 + 10, (ship.y + ey) / 2 + 10, ex, ey); ctx.stroke(); noGlow();
+      ctx.save(); ctx.translate(ex, ey); ctx.rotate(Math.atan2(ey - ship.y, ex - ship.x) + (m.drill ? stateT * 20 : 0));
+      ctx.fillStyle = '#c9a24a'; ctx.strokeStyle = '#ffe7a0'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-6, -7); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    },
+  };
+
   const MISSIONS = [
     {
       name: 'THE BELT', type: 'run', world: [12000, 1800], par: 80, meteors: 2,
@@ -1377,6 +1856,9 @@
     DARK_MISSION,
     MOON_MISSION,
     PLANETFALL_MISSION,
+    MAZE_MISSION,
+    HOT_MISSION,
+    MINING_MISSION,
   ];
 
   // ---------------------------------------------------------------- game flow
@@ -1421,6 +1903,9 @@
     const timeB = Math.max(0, Math.round((def.par - mTime) * 20 * D().score));
     results = { clear, hullB, timeB, total: clear + hullB + timeB, time: mTime };
     G.score += results.total;
+    // a mission that leads straight into the next (Mother Lode into Masteroid) skips the results screen
+    const next = MISSIONS[G.mi + 1];
+    if (def.chain && next && next.type === 'masteroid') { nextMission(); return; }
     Sfx.fanfare();
     setState('results');
   }
@@ -1439,7 +1924,7 @@
 
   // ---------------------------------------------------------------- combat
   function shieldHalf() { return 0.85; }
-  function shieldBlocks(ang) { return ship.shieldOn && Math.abs(angDiff(ang, ship.shieldAng)) < shieldHalf(); }
+  function shieldBlocks(ang) { return ship.shieldOn && !ship.wink && Math.abs(angDiff(ang, ship.shieldAng)) < shieldHalf(); }
   function absorb(dmg) {
     ship.shield -= dmg * D().drain;
     ship.shieldHitT = 0; ship.shieldFlash = 0.25;
@@ -1825,7 +2310,7 @@
       if (applyHole(a, dt)) { a.dead = true; addParts(a.x, a.y, 8, '#ffb070', 60, 0.5, 2); continue; }
       a.x += a.vx * dt; a.y += a.vy * dt; a.rot += a.spin * dt; a.flash -= dt;
       const sp = Math.hypot(a.vx, a.vy);
-      if (sp > 120 && !a.fast && !a.orbit) { const k = Math.exp(-1.5 * dt); a.vx *= k; a.vy *= k; }
+      if (sp > 120 && !a.fast && !a.orbit && !a.hot) { const k = Math.exp(-1.5 * dt); a.vx *= k; a.vy *= k; }
       if (a.x < a.r) { a.x = a.r; a.vx = Math.abs(a.vx); }
       if (a.y < a.r) { a.y = a.r; a.vy = Math.abs(a.vy); }
       if (a.x > world.w - a.r) { a.x = world.w - a.r; a.vx = -Math.abs(a.vx); }
@@ -2174,7 +2659,7 @@
     if (state === 'play' && (M.doneT > 0 || M.def.done())) {
       if (M.doneT === 0) { ship.captor = null; ship.field = false; }
       M.doneT += dt;
-      if (M.doneT > JUMP_TIME) finishMission();
+      if (M.doneT > JUMP_TIME || (M.def.noJump && M.doneT > 0.3)) finishMission();
     }
   }
   function updateFx(dt) {
@@ -2237,7 +2722,7 @@
     ctx.translate(ship.x, ship.y);
     // shield arc
     const half = shieldHalf();
-    if (ship.shieldOn) {
+    if (ship.shieldOn && !ship.wink) {
       const e = ship.shield / 100;
       ctx.strokeStyle = ship.shieldFlash > 0 ? '#ffffff' : C.eng;
       ctx.globalAlpha = 0.35 + 0.65 * e;
@@ -2372,6 +2857,14 @@
         if (i) ctx.lineTo(Math.cos(an) * r, Math.sin(an) * r); else ctx.moveTo(Math.cos(an) * r, Math.sin(an) * r);
       }
       ctx.closePath();
+      if (a.hot) {
+        const pulse = 0.6 + 0.4 * Math.sin(stateT * 5 + a.r);
+        ctx.fillStyle = a.flash > 0 ? '#ffffff' : '#3a1408'; glow('#ff6a2a', 20 * pulse); ctx.fill(); noGlow();
+        ctx.strokeStyle = 'rgba(255,' + Math.round(120 + 80 * pulse) + ',60,1)'; ctx.lineWidth = 3; ctx.stroke();
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(255,110,40,' + (0.12 * pulse) + ')'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(a.x, a.y, a.r + HEAT_R * 0.8, 0, TAU); ctx.stroke();
+        continue;
+      }
       ctx.fillStyle = a.flash > 0 ? '#59657a' : '#1a2233'; ctx.fill();
       ctx.strokeStyle = a.flash > 0 ? '#ffffff' : a.fast ? '#ffa46b' : C.rock; ctx.lineWidth = a.fast ? 2.5 : 2; ctx.stroke();
       ctx.restore();
