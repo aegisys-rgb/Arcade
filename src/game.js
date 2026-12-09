@@ -2178,7 +2178,7 @@
     lockables() {
       const m = M.mst;
       if (m.phase === 1) { const sa = Math.atan2(ship.y - m.y, ship.x - m.x); return m.turrets.filter((t) => !t.dead && t.open > 0.6 && Math.abs(angDiff(Math.atan2(t.y - m.y, t.x - m.x), sa)) < 1.1); } // open and facing us
-      if (m.phase === 2 && inShell(m, Math.atan2(ship.y - m.y, ship.x - m.x)) < 0) return [m.core]; // a gap faces us
+      if (m.phase === 2) return [m.core]; // torpedoes route round the shell to a gap
       return [];
     },
     objective: () => {
@@ -2606,7 +2606,7 @@
     // flies straight through the crosshair and keeps going until it hits something
     shots.push({
       x: ship.x + Math.cos(a) * 18, y: ship.y + Math.sin(a) * 18, vx: Math.cos(a) * TORP_SPEED, vy: Math.sin(a) * TORP_SPEED,
-      dmg: 8, by: 'gun', torp: true, life: 2.2, age: 0, seek: seekTgt || lockTarget(ax, ay),
+      dmg: 8, by: 'gun', torp: true, life: M.mst && M.mst.phase === 2 ? 4.5 : 2.2, age: 0, seek: seekTgt || lockTarget(ax, ay),
     });
     stats.shots++;
     Sfx.torpedo();
@@ -2957,10 +2957,39 @@
     const best = s.seek;
     if (!best) return;
     if (best.dead) { s.seek = null; return; } // target gone: carry on in a straight line
-    if (s.age < 0.12) return; // clear the ship before it starts turning
+    const routing = M.mst && best === M.mst.core && M.mst.phase === 2;
+    if (s.age < 0.12 && !routing) return; // clear the ship before it starts turning (except when it must dodge the shell)
     const head = Math.atan2(s.vy, s.vx);
-    const sp = Math.hypot(s.vx, s.vy);
-    const na = turnTo(head, Math.atan2(best.y - s.y, best.x - s.x), SEEK_TURN * dt);
+    let sp = Math.hypot(s.vx, s.vy);
+    let tx = best.x, ty = best.y, turn = SEEK_TURN;
+    const m = M.mst;
+    if (m && best === m.core && m.phase === 2) {
+      // Masteroid's turning shell is solid: slow down, swing round outside it to the mouth of the
+      // nearest gap (allowing for the spin), then turn hard and dive straight down the gap
+      const ang = Math.atan2(s.y - m.y, s.x - m.x), r = Math.hypot(s.x - m.x, s.y - m.y);
+      sp = lerp(sp, r < SHELL_OUT + 140 && !s.diving ? 330 : 420, Math.min(1, dt * 8));
+      const entry = SHELL_OUT + 100;
+      // pick a gap once and stick with it (from dead behind a shell half both are equally far,
+      // and switching between them would leave the torpedo dithering until it runs out)
+      if (s.gapK === undefined) {
+        const d0 = angDiff(m.srot + Math.PI / 2, ang), d1 = angDiff(m.srot - Math.PI / 2, ang);
+        s.gapK = Math.abs(d0) <= Math.abs(d1) ? 0 : 1;
+      }
+      const gap = m.srot + (s.gapK ? -Math.PI / 2 : Math.PI / 2), gd = Math.abs(angDiff(gap, ang));
+      const lined = gd < 0.3 && r < entry + 50; // sitting in the mouth of the gap
+      if (s.diving || lined) {
+        s.diving = true;
+        const lead = gap + m.sspin * 0.25; // the gap keeps turning while we fly down it
+        tx = m.x + Math.cos(lead) * m.core.r * 0.3; ty = m.y + Math.sin(lead) * m.core.r * 0.3;
+        turn = SEEK_TURN * 3;
+      } else {
+        // swing round outside the shell toward the mouth of the gap
+        const step = clamp(angDiff(gap, ang), -0.6, 0.6);
+        tx = m.x + Math.cos(ang + step) * entry; ty = m.y + Math.sin(ang + step) * entry;
+        turn = SEEK_TURN * 2;
+      }
+    }
+    const na = turnTo(head, Math.atan2(ty - s.y, tx - s.x), turn * dt);
     s.vx = Math.cos(na) * sp; s.vy = Math.sin(na) * sp;
   }
   function updateProjectiles(dt) {
