@@ -135,9 +135,17 @@ unchanged:
 - **Game controllers** (USB encoders): the second controller is the pilot and the first is
   the engineer. Buttons 1-6 are B1-B6. If the two are the wrong way round,
   press **F2** to swap them (it is remembered).
-- **Keyboard encoders** (I-PAC etc., MAME default keys): P1 (engineer) = arrows +
-  LCtrl (repair), LAlt (pulse), Space, LShift, Z, X. P2 (pilot) = R/F/D/G + A (boost), S (brake), Q (attractor field), W, I, K.
-  Start = 1 or 2 (pauses during play).
+- **Keyboard** (laid out by station, so it does not matter which controller is which):
+
+  | Station | Move / aim | Buttons |
+  |---|---|---|
+  | Pilot | W A S D | Left Shift boost, Left Ctrl brake, Space tractor / attractor |
+  | Engineer (numpad) | the 8 outer numpad keys (1-4, 6-9) | Enter repair, 0 pulse |
+  | Engineer (no numpad) | P up, L left, ; down, ' right (two together for diagonals) | Enter repair, Right Shift pulse |
+  | Gunner | mouse or trackball | left click cannon, right click torpedo |
+
+  Both engineer layouts work at the same time. Start = 1 or 2 (pauses during
+  play). Esc quits.
 
 The title screen shows a live input check for all three stations, so you can
 see what each stick and button is doing before you start.

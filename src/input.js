@@ -6,8 +6,10 @@
  *   Trackball (mouse)           -> Input.mouse
  *
  * Sticks/buttons are read from BOTH the Gamepad API (USB encoders that show
- * up as game controllers) and the keyboard (I-PAC style encoders using the
- * MAME default keys). Edit CFG below if your cabinet is wired differently.
+ * up as game controllers) and the keyboard. The keyboard is laid out by
+ * station rather than by player (see CFG.keyboard), so the same keys always
+ * fly the ship and work the shield whichever controller is which.
+ * Edit CFG below if your setup needs something different.
  */
 const Input = (() => {
   const CFG = {
@@ -17,17 +19,26 @@ const Input = (() => {
     hatAxis: -1,                    // set to 9 if your encoder reports the stick as a POV hat
     trackballSensitivity: 0.7,       // lower = slower crosshair
     pointerLock: !/[?&]nolock\b/.test(location.search), // capture the trackball so the crosshair never hits a screen edge
-    keys: [
-      { // Player 1 (MAME defaults)
-        up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight',
-        b: ['ControlLeft', 'AltLeft', 'Space', 'ShiftLeft', 'KeyZ', 'KeyX'],
-      },
-      { // Player 2 (MAME defaults)
-        up: 'KeyR', down: 'KeyF', left: 'KeyD', right: 'KeyG',
-        b: ['KeyA', 'KeyS', 'KeyQ', 'KeyW', 'KeyI', 'KeyK'],
-      },
-    ],
-    startKeys: ['Digit1', 'Digit2', 'Enter'],
+    // Keyboard controls, by station. Each direction or button lists every key that works it;
+    // a station can have several key sets (the engineer has one for keyboards with a numpad and
+    // one without), and all of them are live at once. Buttons are B1..B6 in order.
+    keyboard: {
+      pilot: [
+        { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'],
+          b: [['ShiftLeft'], ['ControlLeft'], ['Space']] },              // boost, brake, tractor / attractor
+      ],
+      engineer: [
+        { // numpad: the eight outer keys aim the shield
+          up: ['Numpad8', 'Numpad7', 'Numpad9'], down: ['Numpad2', 'Numpad1', 'Numpad3'],
+          left: ['Numpad4', 'Numpad7', 'Numpad1'], right: ['Numpad6', 'Numpad9', 'Numpad3'],
+          b: [['NumpadEnter', 'Enter'], ['Numpad0', 'ShiftRight']] },     // repair, pulse
+        { // no numpad: P / L ; ' as a cross (press two together for the diagonals)
+          up: ['KeyP'], down: ['Semicolon'], left: ['KeyL'], right: ['Quote'],
+          b: [['Enter', 'NumpadEnter'], ['ShiftRight', 'Numpad0']] },     // repair, pulse
+      ],
+    },
+    stations: ['engineer', 'pilot'], // which keyboard station drives player 1 and player 2 (set by the game)
+    startKeys: ['Digit1', 'Digit2'],
   };
 
   let swapPads = false;
@@ -50,8 +61,8 @@ const Input = (() => {
     left: false, right: false, leftPressed: false, rightPressed: false,
     _dx: 0, _dy: 0, _moved: false, _l: false, _r: false, _pl: false, _pr: false,
   };
-  const api = { CFG, p, mouse, start: false, any: false, exit: false, swapToggled: false, poll, onFirstInput: null };
-  let startPrev = false, exitQueued = false, swapQueued = false, firstDone = false;
+  const api = { CFG, p, mouse, start: false, any: false, exit: false, swapToggled: false, devFinish: false, poll, onFirstInput: null };
+  let startPrev = false, exitQueued = false, swapQueued = false, devQueued = false, firstDone = false;
 
   function first() {
     if (!firstDone && api.onFirstInput) { firstDone = true; api.onFirstInput(); }
@@ -60,6 +71,7 @@ const Input = (() => {
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape') exitQueued = true;
     if (e.code === 'F2' && !e.repeat) swapQueued = true;
+    if (e.code === 'F8' && !e.repeat) devQueued = true;
     keys.add(e.code); tapped.add(e.code);
     first();
     if (!/^F(5|11|12)$/.test(e.code)) e.preventDefault();
@@ -120,13 +132,15 @@ const Input = (() => {
     let startNow = CFG.startKeys.some(down);
     api.any = false;
     for (let i = 0; i < 2; i++) {
-      const k = CFG.keys[i], pl = p[i];
+      const sets = CFG.keyboard[CFG.stations[i]] || [], pl = p[i];
       const cur = { x: 0, y: 0, b: [false, false, false, false, false, false], start: false };
-      if (down(k.left)) cur.x -= 1;
-      if (down(k.right)) cur.x += 1;
-      if (down(k.up)) cur.y -= 1;
-      if (down(k.down)) cur.y += 1;
-      k.b.forEach((code, j) => { if (down(code)) cur.b[j] = true; });
+      const any = (list) => !!list && list.some(down);
+      let L = false, R = false, U = false, Dn = false;
+      for (const k of sets) {
+        L = L || any(k.left); R = R || any(k.right); U = U || any(k.up); Dn = Dn || any(k.down);
+        (k.b || []).forEach((codes, j) => { if (any(codes)) cur.b[j] = true; });
+      }
+      cur.x = (R ? 1 : 0) - (L ? 1 : 0); cur.y = (Dn ? 1 : 0) - (U ? 1 : 0);
       readPad(pads[i], cur);
       if (cur.start) { startNow = true; first(); }
       pl.edge.left = cur.x < 0 && pl._px >= 0;
@@ -163,6 +177,7 @@ const Input = (() => {
     if (mouse.leftPressed) api.any = true;
 
     api.exit = exitQueued; exitQueued = false;
+    api.devFinish = devQueued; devQueued = false;
     api.swapToggled = false;
     if (swapQueued) {
       swapQueued = false;

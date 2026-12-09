@@ -17,6 +17,7 @@
   // On screen the pilot is always on the left and the engineer on the right; this only changes which
   // device drives them. Swap the two numbers if the sticks feel backwards on your cabinet.
   const PILOT_STICK = 1, ENGINEER_STICK = 0;
+  Input.CFG.stations[PILOT_STICK] = 'pilot'; Input.CFG.stations[ENGINEER_STICK] = 'engineer'; // keyboard keys follow the station
 
   const rand = (a, b) => a + Math.random() * (b - a);
   const pick = (arr) => arr[(Math.random() * arr.length) | 0];
@@ -3100,7 +3101,7 @@
   }
   function updatePlay(dt) {
     if (Input.start) { paused = !paused; Sfx.ui(); }
-    if (DEV && Input.p[PILOT_STICK].pressed[5]) { finishMission(); return; }
+    if (DEV && Input.devFinish) { finishMission(); return; } // F8 in ?dev mode
     if (paused) return;
     mTime += dt;
     ship.inv = Math.max(0, ship.inv - dt);
