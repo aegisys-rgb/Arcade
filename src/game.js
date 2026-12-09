@@ -1452,8 +1452,10 @@
       }
       for (const t of M.traps) {
         t.flash = Math.max(0, t.flash - dt);
+        if (t.sprung) t.popT = (t.popT || 0) + dt;
         if (!t.sprung && Math.hypot(ship.x - t.cx, ship.y - t.cy) < z.C * 0.3 && M.doneT === 0) {
-          t.sprung = true; mzSet(t.edge, 4); shake = 14; Sfx.boom(0.6); Sfx.alarm();
+          t.sprung = true; t.popT = 0; mzSet(t.edge, 4); shake = 14; Sfx.boom(0.6); Sfx.alarm();
+          for (const w of M.wts) if (w.trap === t) { addParts(w.x, w.y, 14, '#c9a27a', 160, 0.5, 3); w.cd = 0.7 + rand(0, 0.5); }
           toast = "IT'S A TRAP! SHOOT THE DOOR"; toastT = 2.5;
         }
       }
@@ -1496,7 +1498,7 @@
         return sw;
       }
       for (const w of M.wts) {
-        if (w.dead || Math.hypot(s.x - w.x, s.y - w.y) > w.r + 6) continue;
+        if (w.dead || (w.trap && !w.trap.sprung) || Math.hypot(s.x - w.x, s.y - w.y) > w.r + 6) continue;
         w.hp -= s.dmg; w.flash = 0.08;
         if (w.hp <= 0) { w.dead = true; explode(w.x, w.y, 0.6, C.bad); addScore(200 * (1 + G.loop), w.x, w.y); }
         return w;
@@ -1570,13 +1572,15 @@
       for (let r = r0; r <= r1 && r <= z.rows; r++) for (let c = c0; c <= c1 && c <= z.cols; c++) if (mzPost(r, c)) ctx.fillRect(c * C2 - T / 2, r * C2 - T / 2, T, T);
       for (const w of M.wts) {
         if (w.x < cam.x - 60 || w.x > cam.x + W + 60 || w.y < cam.y - 60 || w.y > cam.y + H + 60) continue;
+        if (w.trap && !w.trap.sprung) continue; // a trap's guns stay hidden in the rock until the door slams
+        const pop = w.trap ? clamp(w.trap.popT / 0.35, 0, 1) : 1;
         ctx.save(); ctx.translate(w.x, w.y);
+        if (pop < 1) ctx.scale(pop, pop);
         ctx.fillStyle = '#2e2721'; ctx.save(); ctx.rotate(w.face); ctx.fillRect(-22, -22, 12, 44); ctx.restore(); // mount on the wall
         if (w.dead) { ctx.fillStyle = '#1a1410'; ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.fill(); ctx.restore(); continue; }
-        const live = !w.trap || w.trap.sprung;
-        ctx.fillStyle = w.flash > 0 ? '#ffffff' : '#3a1218'; ctx.strokeStyle = live ? C.bad : '#6e5f50'; ctx.lineWidth = 2.5; if (live) glow(C.bad, 8);
+        ctx.fillStyle = w.flash > 0 || pop < 1 ? '#ffffff' : '#3a1218'; ctx.strokeStyle = C.bad; ctx.lineWidth = 2.5; glow(C.bad, 8);
         ctx.beginPath(); ctx.arc(0, 0, 15, 0, TAU); ctx.fill(); ctx.stroke();
-        ctx.rotate(w.ang); ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(live ? 26 : 12, 0); ctx.stroke(); noGlow();
+        ctx.rotate(w.ang); ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(26, 0); ctx.stroke(); noGlow();
         ctx.restore();
       }
       for (const sw of M.switches) {
