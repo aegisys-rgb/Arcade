@@ -598,7 +598,7 @@
           for (const type of group.slice(0, room)) {
             const a = base + rand(-0.35, 0.35), r = rand(900, 1050);
             const x = clamp(c.x + Math.cos(a) * r, 40, world.w - 40), y = clamp(c.y + Math.sin(a) * r, 40, world.h - 40);
-            mkEnemy(type, x, y, { hunt: c, keepOff: 360, convoyShooter: true });
+            mkEnemy(type, x, y, Object.assign({ hunt: c, keepOff: 360, convoyShooter: true }, type === 'drone' ? { hp: 1 } : {})); // drones die to a single shot
           }
         }
       }
